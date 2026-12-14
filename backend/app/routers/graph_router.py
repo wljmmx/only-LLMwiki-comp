@@ -69,11 +69,12 @@ async def graph_upload(file: UploadFile = File(...)) -> dict:
     logger.info("graph_upload_start", filename=file.filename, format=fmt)
 
     suffix = os.path.splitext(file.filename or "")[1] or f".{fmt}"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(await file.read())
-        tmp_path = tmp.name
-
+    tmp_path = ""
     try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(await file.read())
+            tmp_path = tmp.name
+
         # 解析
         parser = get_parser(fmt)
         logger.debug("graph_upload_parsing", tmp_path=tmp_path, format=fmt)
@@ -188,7 +189,8 @@ async def graph_upload(file: UploadFile = File(...)) -> dict:
         logger.error("graph_upload_failed", filename=file.filename, format=fmt, error=str(e))
         raise
     finally:
-        os.unlink(tmp_path)
+        if tmp_path:
+            os.unlink(tmp_path)  # P2: 仅当临时文件创建成功时才删除
 
 
 @router.get("/graph/stats", dependencies=[Depends(verify_token)])

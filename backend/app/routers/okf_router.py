@@ -37,6 +37,9 @@ from app.knowledge.okf_validator import (
 
 router = APIRouter()
 
+# 导入本地目录时仅允许访问 backend/data 下，防止路径穿越
+_ALLOWED_IMPORT_BASE = (Path(__file__).parent.parent.parent / "data").resolve()
+
 
 class OKFImportOptions(BaseModel):
     """导入选项"""
@@ -122,9 +125,17 @@ async def import_okf_bundle(
     ):
         raise HTTPException(400, "仅支持 .tar.gz / .tgz 格式的 OKF bundle")
 
+    # 上传大小限制：100MB
+    MAX_UPLOAD_SIZE = 100 * 1024 * 1024
+    file_size = getattr(file, "size", None)
+    if file_size is not None and file_size > MAX_UPLOAD_SIZE:
+        raise HTTPException(413, "文件过大")
+
     with tempfile.TemporaryDirectory() as tmp:
         tarball_path = Path(tmp) / "upload.tar.gz"
         content = await file.read()
+        if len(content) > MAX_UPLOAD_SIZE:
+            raise HTTPException(413, "文件过大")
         tarball_path.write_bytes(content)
         try:
             result = import_bundle_tarball(
@@ -158,6 +169,11 @@ async def import_okf_bundle_from_dir(payload: dict) -> dict:
     bundle_dir = Path(bundle_path)
     if not bundle_dir.exists() or not bundle_dir.is_dir():
         raise HTTPException(404, f"目录不存在: {bundle_path}")
+
+    # 路径安全：仅允许 backend/data 目录内，防止路径穿越
+    resolved_dir = bundle_dir.resolve()
+    if not resolved_dir.is_relative_to(_ALLOWED_IMPORT_BASE):
+        raise HTTPException(403, f"仅允许从 {_ALLOWED_IMPORT_BASE} 目录导入")
 
     overwrite = bool(payload.get("overwrite", False))
     author = payload.get("author", "okf-import")

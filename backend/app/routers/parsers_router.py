@@ -86,6 +86,11 @@ async def parse_batch(files: list[UploadFile] = File(..., alias="files")) -> dic
     formats = set(supported_formats())
     store = get_document_store()
 
+    # 文件大小限制：单文件 50MB / 总量 200MB
+    MAX_SINGLE_FILE = 50 * 1024 * 1024
+    MAX_TOTAL_SIZE = 200 * 1024 * 1024
+    total_size = 0
+
     for file in files:
         ext = (
             (file.filename or "").rsplit(".", 1)[-1].lower()
@@ -98,7 +103,16 @@ async def parse_batch(files: list[UploadFile] = File(..., alias="files")) -> dic
             results.append({"filename": file.filename, "error": f"不支持的格式: {fmt}"})
             continue
 
+        # 读取前优先用 file.size（Starlette 上传后可用），不可用则读后校验
+        file_size = getattr(file, "size", None)
+        if file_size is not None and file_size > MAX_SINGLE_FILE:
+            raise HTTPException(413, "文件过大")
         content = await file.read()
+        if len(content) > MAX_SINGLE_FILE:
+            raise HTTPException(413, "文件过大")
+        total_size += len(content)
+        if total_size > MAX_TOTAL_SIZE:
+            raise HTTPException(413, "文件过大")
         logger.debug("parse_batch_file_read", filename=file.filename, size_bytes=len(content))
         # 持久化存储
         doc_meta = store.save(file.filename or "unknown", content, fmt)

@@ -70,10 +70,7 @@ async def _setup_auth_guard(
         return
 
     # 策略 2：系统已配置 → 要求 admin
-    bootstrap_configured = bool(
-        os.getenv("OPSKG_BOOTSTRAP_ADMIN_USER", "admin")
-        and os.getenv("OPSKG_BOOTSTRAP_ADMIN_PASSWORD", "admin")
-    )
+    bootstrap_configured = os.getenv("OPSKG_BOOTSTRAP_ADMIN", "false").lower() == "true"
     # 检查 auth store 是否有用户（系统已初始化的更可靠判断）
     try:
         from app.auth.models import get_auth_store
@@ -210,10 +207,7 @@ async def get_setup_status() -> SetupStatusResponse:
 
     # 认证检查
     auth_enabled = bool(settings.api_token)
-    bootstrap_admin_configured = bool(
-        os.getenv("OPSKG_BOOTSTRAP_ADMIN_USER", "admin")
-        and os.getenv("OPSKG_BOOTSTRAP_ADMIN_PASSWORD", "admin")
-    )
+    bootstrap_admin_configured = os.getenv("OPSKG_BOOTSTRAP_ADMIN", "false").lower() == "true"
 
     # 可观测性
     tracing_enabled = bool(getattr(settings, "_tracing_enabled", False)) or (
@@ -296,20 +290,20 @@ async def test_llm(
             ok=False, backend=backend, model=model, error="openai SDK 未安装"
         )
 
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=15)
     start = time.time()
     try:
-        await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": "ping"}],
-            max_tokens=5,
-            temperature=0,
-        )
-        latency = int((time.time() - start) * 1000)
-        # 收到响应即视为连通
-        return TestLLMResponse(
-            ok=True, backend=backend, model=model, latency_ms=latency
-        )
+        async with AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=15) as client:
+            await client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": "ping"}],
+                max_tokens=5,
+                temperature=0,
+            )
+            latency = int((time.time() - start) * 1000)
+            # 收到响应即视为连通
+            return TestLLMResponse(
+                ok=True, backend=backend, model=model, latency_ms=latency
+            )
     except Exception as e:
         latency = int((time.time() - start) * 1000)
         return TestLLMResponse(
@@ -355,6 +349,7 @@ async def test_neo4j(
         )
 
     start = time.time()
+    driver = None
     try:
         driver = GraphDatabase.driver(uri, auth=(user, password), connection_timeout=10)
         with driver.session() as session:
@@ -369,7 +364,6 @@ async def test_neo4j(
                     version = v_record["v"]
             except Exception:  # noqa: BLE001
                 pass
-        driver.close()
         latency = int((time.time() - start) * 1000)
         return TestNeo4jResponse(
             ok=True, uri=uri, version=version, latency_ms=latency
@@ -384,6 +378,9 @@ async def test_neo4j(
         return TestNeo4jResponse(
             ok=False, uri=uri, latency_ms=latency, error=str(e)[:300]
         )
+    finally:
+        if driver is not None:
+            driver.close()
 
 
 @router.post("/setup/generate-command", response_model=GenerateCommandResponse)

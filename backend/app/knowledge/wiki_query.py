@@ -749,7 +749,8 @@ class WikiQAEngine:
         clean_history = _sanitize_history(history)
 
         # P0-2: 查询结果缓存（仅单轮问答，多轮对话不缓存）
-        cache_key = f"qa:{hashlib.md5(question.encode()).hexdigest()}:{recall_limit}:{writeback}"
+        # P2: 缓存键加入 expand_backlinks 和 permissive，避免不同参数返回错误缓存
+        cache_key = f"qa:{hashlib.md5(question.encode()).hexdigest()}:{recall_limit}:{writeback}:{expand_backlinks}:{permissive}"
         if not clean_history:
             cached = _query_cache.get(cache_key)
             if cached is not None:

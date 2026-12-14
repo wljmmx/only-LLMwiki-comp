@@ -14,12 +14,15 @@
 
 from __future__ import annotations
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.auth.models import ROLES, get_auth_store
-from app.auth.token_auth import get_current_user, require_role
+from app.auth.token_auth import get_current_user, require_role, verify_token
 from app.middleware.rate_limit import apply_rate_limit
+
+logger = structlog.get_logger()
 
 router = APIRouter()
 
@@ -132,9 +135,7 @@ async def change_password(
 
     # 更新密码（update_user 会自动清除 must_change_password + 重置锁定）
     store.update_user(user["id"], password=req.new_password)
-    logger_msg = "auth.password_changed"
-    import structlog
-    structlog.get_logger().info(logger_msg, user_id=user["id"], username=user["username"])
+    logger.info("auth.password_changed", user_id=user["id"], username=user["username"])
     return {"changed": True, "must_change_password": False}
 
 
@@ -147,7 +148,7 @@ async def me(user: dict | None = Depends(get_current_user)) -> dict:
     return {"authenticated": True, "user": user}
 
 
-@router.get("/auth/roles")
+@router.get("/auth/roles", dependencies=[Depends(verify_token)])
 async def list_roles() -> dict:
     """列出可用角色及层级"""
     from app.auth.models import ROLE_HIERARCHY
@@ -159,7 +160,8 @@ async def list_roles() -> dict:
 async def list_users() -> dict:
     """列出所有用户（admin）"""
     store = get_auth_store()
-    return {"users": store.list_users(), "count": len(store.list_users())}
+    users = store.list_users()
+    return {"users": users, "count": len(users)}
 
 
 @router.post("/auth/users", dependencies=[Depends(require_role("admin"))])
@@ -207,6 +209,10 @@ async def delete_user(user_id: int) -> dict:
     不允许删除自己（需通过前端控制），后端仅校验存在性
     """
     store = get_auth_store()
+    # P2: 不允许删除自己（防止 admin 删除自己导致系统无管理员）
+    current = get_current_user()
+    if current and current["id"] == user_id:
+        raise HTTPException(400, "不能删除当前登录用户")
     existing = store.get_user_by_id(user_id)
     if not existing:
         raise HTTPException(404, f"用户不存在: {user_id}")
@@ -218,5 +224,9 @@ async def delete_user(user_id: int) -> dict:
 async def cleanup_sessions() -> dict:
     """清理过期 session（admin）"""
     store = get_auth_store()
-    n = store.cleanup_expired_sessions()
-    return {"cleaned": n}
+    try:
+        n = store.cleanup_expired_sessions()
+        return {"cleaned": n}
+    except Exception as e:
+        logger.error("cleanup_sessions_failed", error=str(e))
+        raise HTTPException(500, f"清理失败: {e}") from e

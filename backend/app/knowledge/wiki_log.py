@@ -17,6 +17,7 @@ OKF 保留文件职责（log.md）：
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -26,6 +27,9 @@ import yaml
 from app.storage.version_control import get_version_control
 
 logger = structlog.get_logger()
+
+# P2: 保护 read-modify-write 竞态（并发编译时防止日志丢失）
+_log_lock = threading.Lock()
 
 # 特殊页面键（与 INDEX_SLUG 同一命名空间）
 LOG_SLUG = "wiki:log"
@@ -98,48 +102,50 @@ def append_log_entry(
     )
 
     vc = get_version_control()
-    existing = vc.get_latest(LOG_DOC_KEY)
+    # P2: 加锁保护 read-modify-write，防止并发编译时日志丢失
+    with _log_lock:
+        existing = vc.get_latest(LOG_DOC_KEY)
 
-    if existing:
-        # 幂等检查：解析已有 entries，若最近一条匹配则跳过
-        entries = _parse_entries(existing["content"])
-        if entries:
-            last = entries[0]  # 最新在顶部
-            if (
-                last.slug == slug
-                and last.version == version
-                and last.summary == summary
-            ):
-                logger.debug("wiki_log_skip_duplicate", slug=slug, version=version)
-                return
+        if existing:
+            # 幂等检查：解析已有 entries，若最近一条匹配则跳过
+            entries = _parse_entries(existing["content"])
+            if entries:
+                last = entries[0]  # 最新在顶部
+                if (
+                    last.slug == slug
+                    and last.version == version
+                    and last.summary == summary
+                ):
+                    logger.debug("wiki_log_skip_duplicate", slug=slug, version=version)
+                    return
 
-        # 在顶部插入新 entry（倒序排列，最新在最前）
-        new_entry_line = entry.render()
-        body = _extract_body(existing["content"])
-        # 在 body 的 entries 区域顶部插入
-        new_body = _insert_entry_at_top(body, new_entry_line)
-        # 截断超限条目
-        new_body = _truncate_entries(new_body, MAX_ENTRIES)
+            # 在顶部插入新 entry（倒序排列，最新在最前）
+            new_entry_line = entry.render()
+            body = _extract_body(existing["content"])
+            # 在 body 的 entries 区域顶部插入
+            new_body = _insert_entry_at_top(body, new_entry_line)
+            # 截断超限条目
+            new_body = _truncate_entries(new_body, MAX_ENTRIES)
 
-        new_content = _assemble_log_md(new_body, entry_count=_count_entries(new_body))
-        vc.save_version(
-            doc_key=LOG_DOC_KEY,
-            title="OpsKG Wiki Change Log",
-            content=new_content,
-            author=author,
-            change_summary=f"log append: {slug} v{version}",
-        )
-    else:
-        # 首次创建
-        body = entry.render() + "\n"
-        content = _assemble_log_md(body, entry_count=1)
-        vc.save_version(
-            doc_key=LOG_DOC_KEY,
-            title="OpsKG Wiki Change Log",
-            content=content,
-            author=author,
-            change_summary="log init",
-        )
+            new_content = _assemble_log_md(new_body, entry_count=_count_entries(new_body))
+            vc.save_version(
+                doc_key=LOG_DOC_KEY,
+                title="OpsKG Wiki Change Log",
+                content=new_content,
+                author=author,
+                change_summary=f"log append: {slug} v{version}",
+            )
+        else:
+            # 首次创建
+            body = entry.render() + "\n"
+            content = _assemble_log_md(body, entry_count=1)
+            vc.save_version(
+                doc_key=LOG_DOC_KEY,
+                title="OpsKG Wiki Change Log",
+                content=content,
+                author=author,
+                change_summary="log init",
+            )
 
     logger.info("wiki_log_appended", slug=slug, version=version)
 

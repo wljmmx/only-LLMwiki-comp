@@ -179,28 +179,31 @@ async def events_ingest_alertmanager(
         # 保守策略：仅迁移 status=open/ack/investigating/mitigated 的同 alertname incident
         try:
             conn = get_events_db()
-            rows = conn.execute(
-                """SELECT i.incident_id, i.status FROM incidents i
-                   WHERE i.status IN ('open', 'ack', 'investigating', 'mitigated')
-                   AND EXISTS (
-                       SELECT 1 FROM events e
-                       WHERE e.incident_id = i.incident_id
-                       AND e.component = ?
-                   )""",
-                (alertname,),
-            ).fetchall()
-            for inc_id, _status in rows:
-                try:
-                    corr.transition_incident(
-                        inc_id,
-                        "resolved",
-                        note=f"Alertmanager 自动恢复（fingerprint={fingerprint}）",
-                        by="alertmanager",
-                    )
-                    resolved_count += 1
-                except (KeyError, InvalidTransitionError):
-                    # 状态已变化或 incident 不存在 — 跳过
-                    continue
+            try:
+                rows = conn.execute(
+                    """SELECT i.incident_id, i.status FROM incidents i
+                       WHERE i.status IN ('open', 'ack', 'investigating', 'mitigated')
+                       AND EXISTS (
+                           SELECT 1 FROM events e
+                           WHERE e.incident_id = i.incident_id
+                           AND e.component = ?
+                       )""",
+                    (alertname,),
+                ).fetchall()
+                for inc_id, _status in rows:
+                    try:
+                        corr.transition_incident(
+                            inc_id,
+                            "resolved",
+                            note=f"Alertmanager 自动恢复（fingerprint={fingerprint}）",
+                            by="alertmanager",
+                        )
+                        resolved_count += 1
+                    except (KeyError, InvalidTransitionError):
+                        # 状态已变化或 incident 不存在 — 跳过
+                        continue
+            finally:
+                conn.close()  # P2: 修复连接泄漏
         except Exception:  # noqa: BLE001
             # 自动迁移失败不应阻塞 ingest 主流程
             pass
@@ -337,11 +340,14 @@ def _do_transition(
         from app.aiops.event_correlator import _get_db
 
         conn = _get_db()
-        conn.execute(
-            "UPDATE incidents SET assignee = ? WHERE incident_id = ?",
-            (str(assignee), incident_id),
-        )
-        conn.commit()
+        try:
+            conn.execute(
+                "UPDATE incidents SET assignee = ? WHERE incident_id = ?",
+                (str(assignee), incident_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()  # P2: 修复连接泄漏
         updated = corr.get_incident(incident_id)  # type: ignore[assignment]
 
     # 触发 webhook：incident.status_changed
