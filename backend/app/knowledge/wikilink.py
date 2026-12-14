@@ -185,35 +185,38 @@ def update_backlinks(source_slug: str, md: str) -> int:
         写入的 backlink 条数
     """
     conn = _get_db()
-    now = datetime.now(timezone.utc).isoformat()
+    try:
+        now = datetime.now(timezone.utc).isoformat()
 
-    # 删除旧 backlink
-    conn.execute("DELETE FROM wiki_backlinks WHERE source_slug = ?", (source_slug,))
+        # 删除旧 backlink
+        conn.execute("DELETE FROM wiki_backlinks WHERE source_slug = ?", (source_slug,))
 
-    # 解析当前页面的所有出链
-    links = parse_wikilinks(md)
-    # 聚合：target → (display, count)
-    target_count: dict[str, tuple[str, int]] = {}
-    for l in links:
-        if l.slug in target_count:
-            display, count = target_count[l.slug]
-            target_count[l.slug] = (display, count + 1)
-        else:
-            target_count[l.slug] = (l.display, 1)
+        # 解析当前页面的所有出链
+        links = parse_wikilinks(md)
+        # 聚合：target → (display, count)
+        target_count: dict[str, tuple[str, int]] = {}
+        for l in links:
+            if l.slug in target_count:
+                display, count = target_count[l.slug]
+                target_count[l.slug] = (display, count + 1)
+            else:
+                target_count[l.slug] = (l.display, 1)
 
-    # 写入
-    for target, (display, count) in target_count.items():
-        conn.execute(
-            """INSERT OR REPLACE INTO wiki_backlinks
-               (source_slug, target_slug, display, count, updated_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (source_slug, target, display, count, now),
-        )
-    conn.commit()
-    # 失效 deadlinks/orphan 缓存
-    with _link_cache_lock:
-        _link_cache.clear()
-    return len(target_count)
+        # 写入
+        for target, (display, count) in target_count.items():
+            conn.execute(
+                """INSERT OR REPLACE INTO wiki_backlinks
+                   (source_slug, target_slug, display, count, updated_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (source_slug, target, display, count, now),
+            )
+        conn.commit()
+        # 失效 deadlinks/orphan 缓存
+        with _link_cache_lock:
+            _link_cache.clear()
+        return len(target_count)
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def remove_backlinks(source_slug: str) -> int:
@@ -223,14 +226,17 @@ def remove_backlinks(source_slug: str) -> int:
         删除的条数
     """
     conn = _get_db()
-    cursor = conn.execute(
-        "DELETE FROM wiki_backlinks WHERE source_slug = ?", (source_slug,)
-    )
-    conn.commit()
-    # 失效 deadlinks/orphan 缓存
-    with _link_cache_lock:
-        _link_cache.clear()
-    return cursor.rowcount
+    try:
+        cursor = conn.execute(
+            "DELETE FROM wiki_backlinks WHERE source_slug = ?", (source_slug,)
+        )
+        conn.commit()
+        # 失效 deadlinks/orphan 缓存
+        with _link_cache_lock:
+            _link_cache.clear()
+        return cursor.rowcount
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def get_backlinks(target_slug: str) -> list[BacklinkEntry]:
@@ -243,41 +249,47 @@ def get_backlinks(target_slug: str) -> list[BacklinkEntry]:
         BacklinkEntry 列表
     """
     conn = _get_db()
-    rows = conn.execute(
-        """SELECT source_slug, target_slug, display, count
-           FROM wiki_backlinks WHERE target_slug = ?
-           ORDER BY count DESC, source_slug""",
-        (target_slug,),
-    ).fetchall()
-    return [
-        BacklinkEntry(
-            source_slug=r["source_slug"],
-            target_slug=r["target_slug"],
-            display=r["display"],
-            count=r["count"],
-        )
-        for r in rows
-    ]
+    try:
+        rows = conn.execute(
+            """SELECT source_slug, target_slug, display, count
+               FROM wiki_backlinks WHERE target_slug = ?
+               ORDER BY count DESC, source_slug""",
+            (target_slug,),
+        ).fetchall()
+        return [
+            BacklinkEntry(
+                source_slug=r["source_slug"],
+                target_slug=r["target_slug"],
+                display=r["display"],
+                count=r["count"],
+            )
+            for r in rows
+        ]
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def get_outlinks(source_slug: str) -> list[BacklinkEntry]:
     """查询某页面的所有出链（它链接到哪些页面）"""
     conn = _get_db()
-    rows = conn.execute(
-        """SELECT source_slug, target_slug, display, count
-           FROM wiki_backlinks WHERE source_slug = ?
-           ORDER BY count DESC, target_slug""",
-        (source_slug,),
-    ).fetchall()
-    return [
-        BacklinkEntry(
-            source_slug=r["source_slug"],
-            target_slug=r["target_slug"],
-            display=r["display"],
-            count=r["count"],
-        )
-        for r in rows
-    ]
+    try:
+        rows = conn.execute(
+            """SELECT source_slug, target_slug, display, count
+               FROM wiki_backlinks WHERE source_slug = ?
+               ORDER BY count DESC, target_slug""",
+            (source_slug,),
+        ).fetchall()
+        return [
+            BacklinkEntry(
+                source_slug=r["source_slug"],
+                target_slug=r["target_slug"],
+                display=r["display"],
+                count=r["count"],
+            )
+            for r in rows
+        ]
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def get_orphan_slugs(known_slugs: set[str]) -> list[str]:
@@ -302,11 +314,14 @@ def get_orphan_slugs(known_slugs: set[str]) -> list[str]:
             if time.time() < expires_at:
                 return cached
     conn = _get_db()
-    # 查所有被链接的 target
-    rows = conn.execute("SELECT DISTINCT target_slug FROM wiki_backlinks").fetchall()
-    linked_targets = {r["target_slug"] for r in rows}
-    # 已知 slug 中不在 linked_targets 的就是孤岛
-    result = sorted(known_slugs - linked_targets)
+    try:
+        # 查所有被链接的 target
+        rows = conn.execute("SELECT DISTINCT target_slug FROM wiki_backlinks").fetchall()
+        linked_targets = {r["target_slug"] for r in rows}
+        # 已知 slug 中不在 linked_targets 的就是孤岛
+        result = sorted(known_slugs - linked_targets)
+    finally:
+        conn.close()  # P2: 修复连接泄漏
     with _link_cache_lock:
         _link_cache[cache_key] = (time.time() + _LINK_TTL, result)
     return result
@@ -331,22 +346,25 @@ def get_all_deadlinks(existing_slugs: set[str]) -> list[DeadLink]:
             if time.time() < expires_at:
                 return cached
     conn = _get_db()
-    rows = conn.execute(
-        """SELECT DISTINCT source_slug, target_slug
-           FROM wiki_backlinks
-           WHERE target_slug NOT IN ({})""".format(",".join("?" * len(existing_slugs)))
-        if existing_slugs
-        else "SELECT DISTINCT source_slug, target_slug FROM wiki_backlinks",
-        tuple(existing_slugs) if existing_slugs else (),
-    ).fetchall()
-    result = [
-        DeadLink(
-            slug=r["target_slug"],
-            source_slug=r["source_slug"],
-            line=0,  # backlink 表不存行号
-        )
-        for r in rows
-    ]
+    try:
+        rows = conn.execute(
+            """SELECT DISTINCT source_slug, target_slug
+               FROM wiki_backlinks
+               WHERE target_slug NOT IN ({})""".format(",".join("?" * len(existing_slugs)))
+            if existing_slugs
+            else "SELECT DISTINCT source_slug, target_slug FROM wiki_backlinks",
+            tuple(existing_slugs) if existing_slugs else (),
+        ).fetchall()
+        result = [
+            DeadLink(
+                slug=r["target_slug"],
+                source_slug=r["source_slug"],
+                line=0,  # backlink 表不存行号
+            )
+            for r in rows
+        ]
+    finally:
+        conn.close()  # P2: 修复连接泄漏
     with _link_cache_lock:
         _link_cache[cache_key] = (time.time() + _LINK_TTL, result)
     return result

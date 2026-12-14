@@ -12,13 +12,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.auth import verify_token
+from app.auth import require_role, verify_token
 from app.storage import get_version_control
 
 router = APIRouter()
 
 
-@router.get("/versions/{doc_key}")
+@router.get("/versions/{doc_key}", dependencies=[Depends(verify_token)])
 async def list_versions(doc_key: str) -> dict:
     """列出文档的所有版本"""
     vc = get_version_control()
@@ -26,7 +26,7 @@ async def list_versions(doc_key: str) -> dict:
     return {"doc_key": doc_key, "versions": versions, "count": len(versions)}
 
 
-@router.get("/versions/{doc_key}/{version}")
+@router.get("/versions/{doc_key}/{version}", dependencies=[Depends(verify_token)])
 async def get_version(doc_key: str, version: int) -> dict:
     """获取指定版本内容"""
     vc = get_version_control()
@@ -36,7 +36,7 @@ async def get_version(doc_key: str, version: int) -> dict:
     return v
 
 
-@router.get("/versions/{doc_key}/diff/{v1}/{v2}")
+@router.get("/versions/{doc_key}/diff/{v1}/{v2}", dependencies=[Depends(verify_token)])
 async def diff_versions(doc_key: str, v1: int, v2: int) -> dict:
     """对比两个版本"""
     vc = get_version_control()
@@ -45,7 +45,7 @@ async def diff_versions(doc_key: str, v1: int, v2: int) -> dict:
 
 @router.post(
     "/versions/{doc_key}/rollback/{target_version}",
-    dependencies=[Depends(verify_token)],
+    dependencies=[Depends(require_role("admin"))],
 )
 async def rollback_version(doc_key: str, target_version: int) -> dict:
     """回滚到指定版本"""
@@ -56,7 +56,7 @@ async def rollback_version(doc_key: str, target_version: int) -> dict:
     return result
 
 
-@router.post("/versions/{doc_key}/save", dependencies=[Depends(verify_token)])
+@router.post("/versions/{doc_key}/save", dependencies=[Depends(require_role("admin"))])
 async def save_version(
     doc_key: str, title: str, content: str, change_summary: str = ""
 ) -> dict:

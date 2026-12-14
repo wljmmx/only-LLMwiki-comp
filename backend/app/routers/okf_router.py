@@ -102,7 +102,7 @@ async def preview_okf_bundle() -> dict:
     return preview_bundle_summary()
 
 
-@router.post("/okf/import", dependencies=[Depends(verify_token)])
+@router.post("/okf/import", dependencies=[Depends(require_role("admin"))])
 async def import_okf_bundle(
     file: UploadFile = File(...),
     overwrite: bool = False,

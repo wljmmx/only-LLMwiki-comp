@@ -18,7 +18,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.aiops import get_topology_builder
-from app.auth import verify_token
+from app.auth import require_role, verify_token
 from app.schemas import PaginatedData, PaginatedResponse
 from app.search import get_search_engine
 from app.storage import get_document_store
@@ -57,7 +57,7 @@ def _render_parsed_elements_to_text(elements: list[dict]) -> str:
     return "\n".join(lines)
 
 
-@router.get("/documents")
+@router.get("/documents", dependencies=[Depends(verify_token)])
 async def list_documents(
     page: int = 1,
     page_size: int = 20,
@@ -101,14 +101,14 @@ async def list_documents(
     return result
 
 
-@router.get("/documents/stats")
+@router.get("/documents/stats", dependencies=[Depends(verify_token)])
 async def document_stats() -> dict:
     """文档统计"""
     store = get_document_store()
     return store.get_stats()
 
 
-@router.get("/documents/search")
+@router.get("/documents/search", dependencies=[Depends(verify_token)])
 async def search_documents(q: str, limit: int = 20) -> dict:
     """搜索文档（按文件名/标题）"""
     store = get_document_store()
@@ -116,7 +116,7 @@ async def search_documents(q: str, limit: int = 20) -> dict:
     return {"query": q, "results": results, "count": len(results)}
 
 
-@router.get("/documents/{doc_id}")
+@router.get("/documents/{doc_id}", dependencies=[Depends(verify_token)])
 async def get_document(doc_id: str) -> dict:
     """获取文档元数据"""
     store = get_document_store()
@@ -300,7 +300,7 @@ def _count_sections_without_elements(heading_tree: list[dict]) -> int:
     return count
 
 
-@router.delete("/documents/{doc_id}", dependencies=[Depends(verify_token)])
+@router.delete("/documents/{doc_id}", dependencies=[Depends(require_role("admin"))])
 async def delete_document(doc_id: str) -> dict:
     """删除文档（文件+元数据+索引+拓扑引用）"""
     store = get_document_store()
@@ -323,7 +323,7 @@ async def delete_document(doc_id: str) -> dict:
 
 # ────────── P1-4: 流水线状态 API ──────────
 
-@router.get("/documents/{doc_id}/pipeline-status")
+@router.get("/documents/{doc_id}/pipeline-status", dependencies=[Depends(verify_token)])
 async def get_pipeline_status(doc_id: str) -> dict:
     """获取文档的流水线处理状态（步骤级）
 

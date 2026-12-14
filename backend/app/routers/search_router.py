@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.auth import verify_token
+from app.auth import require_role, verify_token
 from app.core.llm import embed_query, embed_texts
 from app.parsers import get_parser
 from app.search import get_search_engine
@@ -101,7 +101,7 @@ def _build_empty_suggestions(query: str, results: list[dict]) -> dict:
     }
 
 
-@router.get("/search")
+@router.get("/search", dependencies=[Depends(verify_token)])
 async def search(
     q: str,
     limit: int = 20,
@@ -148,14 +148,14 @@ async def search(
     return response
 
 
-@router.get("/search/stats")
+@router.get("/search/stats", dependencies=[Depends(verify_token)])
 async def search_stats() -> dict:
     """搜索索引统计"""
     engine = get_search_engine()
     return engine.get_stats()
 
 
-@router.post("/search/reindex/{doc_id}", dependencies=[Depends(verify_token)])
+@router.post("/search/reindex/{doc_id}", dependencies=[Depends(require_role("admin"))])
 async def reindex_document(doc_id: str) -> dict:
     """重新索引指定文档（同时生成 embedding 写入向量索引）"""
     store = get_document_store()

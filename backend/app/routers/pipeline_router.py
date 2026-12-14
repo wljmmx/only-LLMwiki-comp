@@ -18,7 +18,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth import verify_token
+from app.auth import require_role, verify_token
 from app.storage import get_document_store, get_pipeline_tracker
 
 router = APIRouter()
@@ -184,7 +184,7 @@ async def get_stage_artifact(
 
 @router.post(
     "/pipeline/doc/{doc_id}/reprocess",
-    dependencies=[Depends(verify_token)],
+    dependencies=[Depends(require_role("operator"))],
 )
 async def reprocess_doc(doc_id: str, body: ReprocessRequest) -> dict:
     """从指定阶段重处理文档
@@ -247,7 +247,7 @@ async def reprocess_doc(doc_id: str, body: ReprocessRequest) -> dict:
 
 @router.post(
     "/pipeline/runs/{run_id}/reprocess",
-    dependencies=[Depends(verify_token)],
+    dependencies=[Depends(require_role("operator"))],
 )
 async def reprocess_run(run_id: str, body: ReprocessRequest) -> dict:
     """从指定阶段重处理特定 run（必须提供 start_from_stage）"""
@@ -290,7 +290,7 @@ async def reprocess_run(run_id: str, body: ReprocessRequest) -> dict:
 # ────────── 删除（维护）──────────
 
 
-@router.delete("/pipeline/runs/{run_id}", dependencies=[Depends(verify_token)])
+@router.delete("/pipeline/runs/{run_id}", dependencies=[Depends(require_role("operator"))])
 async def delete_pipeline_run(run_id: str) -> dict:
     """删除一次运行的阶段产物（保留 pipeline_runs 状态记录用于审计）"""
     tracker = get_pipeline_tracker()
@@ -300,7 +300,7 @@ async def delete_pipeline_run(run_id: str) -> dict:
 
 @router.delete(
     "/pipeline/doc/{doc_id}/artifacts",
-    dependencies=[Depends(verify_token)],
+    dependencies=[Depends(require_role("operator"))],
 )
 async def delete_doc_artifacts(doc_id: str) -> dict:
     """删除文档的所有阶段产物"""

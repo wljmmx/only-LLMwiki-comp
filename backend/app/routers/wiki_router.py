@@ -21,7 +21,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.auth import verify_token
+from app.auth import require_role, verify_token
 from app.knowledge import get_wiki_compiler
 from app.search import get_search_engine
 from app.storage import get_version_control
@@ -31,7 +31,7 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 
-@router.get("/wiki")
+@router.get("/wiki", dependencies=[Depends(verify_token)])
 async def wiki_list(limit: int = 50, offset: int = 0) -> dict:
     """列出已发布的 Wiki 文档"""
     vc = get_version_control()
@@ -58,7 +58,7 @@ async def wiki_list(limit: int = 50, offset: int = 0) -> dict:
     return {"documents": wiki_docs, "count": len(wiki_docs)}
 
 
-@router.get("/wiki/{slug}")
+@router.get("/wiki/{slug}", dependencies=[Depends(verify_token)])
 async def wiki_get(slug: str) -> dict:
     """获取 Wiki 文档内容"""
     vc = get_version_control()
@@ -77,7 +77,7 @@ async def wiki_get(slug: str) -> dict:
     }
 
 
-@router.post("/wiki/{slug}", dependencies=[Depends(verify_token)])
+@router.post("/wiki/{slug}", dependencies=[Depends(require_role("operator"))])
 async def wiki_publish(
     slug: str,
     title: str,
@@ -112,7 +112,7 @@ async def wiki_publish(
     return result
 
 
-@router.delete("/wiki/{slug}", dependencies=[Depends(verify_token)])
+@router.delete("/wiki/{slug}", dependencies=[Depends(require_role("operator"))])
 async def wiki_delete(slug: str) -> dict:
     """删除 Wiki 文档"""
     logger.info("wiki_delete_start", slug=slug)
@@ -330,7 +330,7 @@ async def wiki_recompile_stream(request: Request, slug: str):
 # ────────── KNOW-15: 章节目录树可视化 ──────────
 
 
-@router.get("/wiki/{slug}/heading-tree")
+@router.get("/wiki/{slug}/heading-tree", dependencies=[Depends(verify_token)])
 async def wiki_heading_tree(slug: str) -> dict:
     """KNOW-15: 获取 Wiki 页面的章节树结构（基于原始文档的 heading_tree）
 

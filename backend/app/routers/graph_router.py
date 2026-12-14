@@ -26,7 +26,7 @@ import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
-from app.auth import verify_token
+from app.auth import require_role, verify_token
 from app.extraction import KnowledgeExtractor
 from app.knowledge import (
     GraphEntity,
@@ -191,7 +191,7 @@ async def graph_upload(file: UploadFile = File(...)) -> dict:
         os.unlink(tmp_path)
 
 
-@router.get("/graph/stats")
+@router.get("/graph/stats", dependencies=[Depends(verify_token)])
 async def graph_stats() -> dict:
     """获取图谱统计信息"""
     try:
@@ -201,7 +201,7 @@ async def graph_stats() -> dict:
         raise _neo4j_unavailable(e)
 
 
-@router.get("/graph/entity/{name}")
+@router.get("/graph/entity/{name}", dependencies=[Depends(verify_token)])
 async def graph_entity(name: str) -> dict:
     """查询实体及其邻居"""
     try:
@@ -217,7 +217,7 @@ async def graph_entity(name: str) -> dict:
         raise _neo4j_unavailable(e)
 
 
-@router.get("/graph/entity/{name}/wiki-pages")
+@router.get("/graph/entity/{name}/wiki-pages", dependencies=[Depends(verify_token)])
 async def graph_entity_wiki_pages(name: str) -> dict:
     """KNOW-14: 查询引用该实体的 wiki 页面列表（wiki↔graph 双向关联可视化）
 
@@ -289,7 +289,7 @@ async def graph_entity_wiki_pages(name: str) -> dict:
     return {"entity_name": name, "wiki_pages": pages}
 
 
-@router.get("/graph/search")
+@router.get("/graph/search", dependencies=[Depends(verify_token)])
 async def graph_search(q: str = Query(..., min_length=1), limit: int = 20) -> dict:
     """搜索图谱实体"""
     try:
@@ -300,7 +300,7 @@ async def graph_search(q: str = Query(..., min_length=1), limit: int = 20) -> di
         raise _neo4j_unavailable(e)
 
 
-@router.get("/graph/by-type/{entity_type}")
+@router.get("/graph/by-type/{entity_type}", dependencies=[Depends(verify_token)])
 async def graph_by_type(entity_type: str, limit: int = 50) -> dict:
     """按类型查询实体"""
     try:
@@ -311,7 +311,7 @@ async def graph_by_type(entity_type: str, limit: int = 50) -> dict:
         raise _neo4j_unavailable(e)
 
 
-@router.get("/graph/visualize")
+@router.get("/graph/visualize", dependencies=[Depends(verify_token)])
 async def graph_visualize(entity_type: str | None = None, limit: int = 100) -> dict:
     """图谱可视化数据（D3.js/vis.js force-directed graph 格式）"""
     try:
@@ -400,7 +400,7 @@ def _entity_group(entity_type: str) -> int:
     return groups.get(entity_type, 0)
 
 
-@router.delete("/graph/entity/{name}", dependencies=[Depends(verify_token)])
+@router.delete("/graph/entity/{name}", dependencies=[Depends(require_role("admin"))])
 async def graph_delete_entity(name: str) -> dict:
     """删除图谱实体及其所有关联关系"""
     logger.info("graph_delete_entity_start", name=name)
@@ -414,7 +414,7 @@ async def graph_delete_entity(name: str) -> dict:
         raise HTTPException(500, f"删除实体失败: {e}")
 
 
-@router.delete("/graph/clear", dependencies=[Depends(verify_token)])
+@router.delete("/graph/clear", dependencies=[Depends(require_role("admin"))])
 async def graph_clear() -> dict:
     """清空所有图谱数据"""
     logger.warning("graph_clear_start")
@@ -676,7 +676,7 @@ async def graph_delete_by_source(doc_id: str) -> dict:
 # ────────── KNOW-16: 图谱路径分析 ──────────
 
 
-@router.get("/graph/shortest-path")
+@router.get("/graph/shortest-path", dependencies=[Depends(verify_token)])
 async def graph_shortest_path(
     from_entity: str = Query(..., description="起始实体名称"),
     to_entity: str = Query(..., description="目标实体名称"),
@@ -693,7 +693,7 @@ async def graph_shortest_path(
         raise _neo4j_unavailable(e)
 
 
-@router.get("/graph/impact-propagation")
+@router.get("/graph/impact-propagation", dependencies=[Depends(verify_token)])
 async def graph_impact_propagation(
     entity: str = Query(..., description="源实体名称"),
     depth: int = Query(2, ge=1, le=5, description="传播深度"),
@@ -712,7 +712,7 @@ async def graph_impact_propagation(
 # ────────── KNOW-18: 实体时间演变回放 ──────────
 
 
-@router.get("/graph/entity/{name}/history")
+@router.get("/graph/entity/{name}/history", dependencies=[Depends(verify_token)])
 async def graph_entity_history(
     name: str,
     limit: int = Query(50, ge=1, le=200),
@@ -731,7 +731,7 @@ async def graph_entity_history(
 # ────────── KNOW-17: backlink 关系图 API ──────────
 
 
-@router.get("/graph/entity/{name}/backlinks")
+@router.get("/graph/entity/{name}/backlinks", dependencies=[Depends(verify_token)])
 async def graph_entity_backlinks(name: str) -> dict:
     """KNOW-17: 获取实体的 backlink 关系图数据
 

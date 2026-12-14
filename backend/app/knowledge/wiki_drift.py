@@ -96,25 +96,31 @@ def record_compiled_checksum(doc_id: str, checksum: str) -> None:
         checksum: 编译时的 raw checksum
     """
     conn = _get_db()
-    now = datetime.now(timezone.utc).isoformat()
-    conn.execute(
-        """INSERT OR REPLACE INTO wiki_doc_checksums
-           (doc_id, checksum, compiled_at, updated_at)
-           VALUES (?, ?, ?, ?)""",
-        (doc_id, checksum, now, now),
-    )
-    conn.commit()
-    logger.info("wiki_checksum_recorded", doc_id=doc_id, checksum=checksum[:12])
+    try:
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """INSERT OR REPLACE INTO wiki_doc_checksums
+               (doc_id, checksum, compiled_at, updated_at)
+               VALUES (?, ?, ?, ?)""",
+            (doc_id, checksum, now, now),
+        )
+        conn.commit()
+        logger.info("wiki_checksum_recorded", doc_id=doc_id, checksum=checksum[:12])
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def get_compiled_checksum(doc_id: str) -> str | None:
     """获取 raw 文档上次编译时记录的 checksum"""
     conn = _get_db()
-    row = conn.execute(
-        "SELECT checksum FROM wiki_doc_checksums WHERE doc_id = ?",
-        (doc_id,),
-    ).fetchone()
-    return row["checksum"] if row else None
+    try:
+        row = conn.execute(
+            "SELECT checksum FROM wiki_doc_checksums WHERE doc_id = ?",
+            (doc_id,),
+        ).fetchone()
+        return row["checksum"] if row else None
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def detect_drift(doc_id: str) -> DriftReport:
@@ -611,35 +617,41 @@ def _get_graph_snapshot(store) -> dict[str, str]:
 def _save_graph_snapshot(snapshot: dict[str, str]) -> None:
     """保存图谱快照到 SQLite"""
     conn = _get_db()
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS graph_entity_snapshots (
-            entity_name TEXT PRIMARY KEY,
-            props_hash TEXT NOT NULL,
-            saved_at TEXT NOT NULL
-        )"""
-    )
-    now = datetime.now(timezone.utc).isoformat()
-    conn.executemany(
-        "INSERT OR REPLACE INTO graph_entity_snapshots VALUES (?, ?, ?)",
-        [(name, h, now) for name, h in snapshot.items()],
-    )
-    conn.commit()
+    try:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS graph_entity_snapshots (
+                entity_name TEXT PRIMARY KEY,
+                props_hash TEXT NOT NULL,
+                saved_at TEXT NOT NULL
+            )"""
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        conn.executemany(
+            "INSERT OR REPLACE INTO graph_entity_snapshots VALUES (?, ?, ?)",
+            [(name, h, now) for name, h in snapshot.items()],
+        )
+        conn.commit()
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def _load_graph_snapshot() -> dict[str, str]:
     """从 SQLite 加载上次图谱快照"""
     conn = _get_db()
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS graph_entity_snapshots (
-            entity_name TEXT PRIMARY KEY,
-            props_hash TEXT NOT NULL,
-            saved_at TEXT NOT NULL
-        )"""
-    )
-    rows = conn.execute(
-        "SELECT entity_name, props_hash FROM graph_entity_snapshots"
-    ).fetchall()
-    return {r["entity_name"]: r["props_hash"] for r in rows}
+    try:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS graph_entity_snapshots (
+                entity_name TEXT PRIMARY KEY,
+                props_hash TEXT NOT NULL,
+                saved_at TEXT NOT NULL
+            )"""
+        )
+        rows = conn.execute(
+            "SELECT entity_name, props_hash FROM graph_entity_snapshots"
+        ).fetchall()
+        return {r["entity_name"]: r["props_hash"] for r in rows}
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 # ────────── P5-2: 章节级漂移检测 ──────────
@@ -694,31 +706,37 @@ def record_section_checksum(
         checksum: 编译产物的 checksum
     """
     conn = _get_db()
-    _init_section_checksum_table(conn)
-    now = datetime.now(timezone.utc).isoformat()
-    conn.execute(
-        """INSERT OR REPLACE INTO section_checksums
-           (section_id, source_doc_id, checksum, compiled_at, updated_at)
-           VALUES (?, ?, ?, ?, ?)""",
-        (section_id, source_doc_id, checksum, now, now),
-    )
-    conn.commit()
-    logger.info(
-        "section_checksum_recorded",
-        section_id=section_id,
-        checksum=checksum[:12],
-    )
+    try:
+        _init_section_checksum_table(conn)
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """INSERT OR REPLACE INTO section_checksums
+               (section_id, source_doc_id, checksum, compiled_at, updated_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (section_id, source_doc_id, checksum, now, now),
+        )
+        conn.commit()
+        logger.info(
+            "section_checksum_recorded",
+            section_id=section_id,
+            checksum=checksum[:12],
+        )
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def get_section_checksum(section_id: str) -> str | None:
     """获取章节上次编译的 checksum"""
     conn = _get_db()
-    _init_section_checksum_table(conn)
-    row = conn.execute(
-        "SELECT checksum FROM section_checksums WHERE section_id = ?",
-        (section_id,),
-    ).fetchone()
-    return row["checksum"] if row else None
+    try:
+        _init_section_checksum_table(conn)
+        row = conn.execute(
+            "SELECT checksum FROM section_checksums WHERE section_id = ?",
+            (section_id,),
+        ).fetchone()
+        return row["checksum"] if row else None
+    finally:
+        conn.close()  # P2: 修复连接泄漏
 
 
 def detect_section_drift(
@@ -859,6 +877,9 @@ def _find_targets_by_section(
             section_id=section_id,
             error=str(e),
         )
+    finally:
+        if conn:
+            conn.close()  # P2: 修复连接泄漏
 
     return wiki_slugs, graph_entities
 

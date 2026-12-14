@@ -36,7 +36,7 @@ from app.aiops import (
     should_resolve_incident,
 )
 from app.aiops.event_correlator import _get_db as get_events_db
-from app.auth import verify_token
+from app.auth import require_role, verify_token
 from app.config import get_settings
 from app.search import get_search_engine
 from app.storage import get_version_control
@@ -44,7 +44,7 @@ from app.storage import get_version_control
 router = APIRouter()
 
 
-@router.post("/events/ingest", dependencies=[Depends(verify_token)])
+@router.post("/events/ingest", dependencies=[Depends(require_role("operator"))])
 async def events_ingest(payload: dict) -> dict:
     """接收告警事件流
 
@@ -284,7 +284,7 @@ async def events_list_incident_states() -> dict:
     }
 
 
-@router.get("/events/incidents")
+@router.get("/events/incidents", dependencies=[Depends(verify_token)])
 async def events_list_incidents(
     status: str = "open",
     limit: int = 50,
@@ -301,7 +301,7 @@ async def events_list_incidents(
     return {"incidents": items, "count": len(items)}
 
 
-@router.get("/events/incidents/{incident_id}")
+@router.get("/events/incidents/{incident_id}", dependencies=[Depends(verify_token)])
 async def events_get_incident(incident_id: str) -> dict:
     """获取 incident 详情"""
     corr = get_event_correlator()
@@ -532,7 +532,7 @@ async def events_incident_to_runbook(incident_id: str, publish: bool = False) ->
     return result
 
 
-@router.get("/events/incidents/{incident_id}/changes")
+@router.get("/events/incidents/{incident_id}/changes", dependencies=[Depends(verify_token)])
 async def incident_changes(incident_id: str) -> dict:
     """查询 incident 关联的变更（反向查询）"""
     corr = get_change_correlator()
@@ -540,7 +540,7 @@ async def incident_changes(incident_id: str) -> dict:
     return {"incident_id": incident_id, "changes": items, "count": len(items)}
 
 
-@router.get("/events/incidents/{incident_id}/rollback-suggestion")
+@router.get("/events/incidents/{incident_id}/rollback-suggestion", dependencies=[Depends(verify_token)])
 async def incident_rollback_suggestion(incident_id: str) -> dict:
     """基于 incident 关联变更，给出回滚建议"""
     corr = get_change_correlator()

@@ -608,7 +608,7 @@ async def llm_wiki_ingest_all(
     }
 
 
-@router.get("/llm-wiki/pages")
+@router.get("/llm-wiki/pages", dependencies=[Depends(verify_token)])
 async def llm_wiki_pages(limit: int = 200) -> dict:
     """列出所有 wiki 页面（按类型分组）"""
     pages = list_wiki_pages(limit=limit)
@@ -622,7 +622,7 @@ async def llm_wiki_pages(limit: int = 200) -> dict:
     }
 
 
-@router.get("/llm-wiki/page/{slug}")
+@router.get("/llm-wiki/page/{slug}", dependencies=[Depends(verify_token)])
 async def llm_wiki_page_get(slug: str) -> dict:
     """获取单个 wiki 页面（含 frontmatter + backlinks + outlinks）"""
     vc = get_version_control()
@@ -894,7 +894,7 @@ def _delete_wiki_page(slug: str) -> tuple[bool, int]:
     return (True, count)
 
 
-@router.get("/llm-wiki/index")
+@router.get("/llm-wiki/index", dependencies=[Depends(verify_token)])
 async def llm_wiki_index() -> dict:
     """获取 index.md（导航中枢）"""
     idx = get_index()
@@ -917,7 +917,7 @@ async def llm_wiki_index_rebuild() -> dict:
     return rebuild_index()
 
 
-@router.get("/llm-wiki/stale")
+@router.get("/llm-wiki/stale", dependencies=[Depends(verify_token)])
 async def llm_wiki_stale() -> dict:
     """列出所有 stale wiki 页面（漂移检测产物）
 
@@ -954,7 +954,7 @@ async def llm_wiki_drift_check(doc_id: str) -> dict:
     }
 
 
-@router.get("/llm-wiki/orphans")
+@router.get("/llm-wiki/orphans", dependencies=[Depends(verify_token)])
 async def llm_wiki_orphans() -> dict:
     """列出孤岛 wiki 页面（无入链）"""
     all_slugs = get_all_slugs() - {"index"}
@@ -962,7 +962,7 @@ async def llm_wiki_orphans() -> dict:
     return {"count": len(orphans), "orphans": orphans}
 
 
-@router.get("/llm-wiki/deadlinks")
+@router.get("/llm-wiki/deadlinks", dependencies=[Depends(verify_token)])
 async def llm_wiki_deadlinks() -> dict:
     """列出所有死链（指向不存在 slug 的 [[wikilink]]）"""
     all_slugs = get_all_slugs()
@@ -975,7 +975,7 @@ async def llm_wiki_deadlinks() -> dict:
     }
 
 
-@router.get("/llm-wiki/backlinks/{slug}")
+@router.get("/llm-wiki/backlinks/{slug}", dependencies=[Depends(verify_token)])
 async def llm_wiki_backlinks(slug: str) -> dict:
     """查询某 wiki 页面的入链"""
     backs = get_backlinks(slug)
@@ -1036,7 +1036,7 @@ async def llm_wiki_query(payload: dict) -> dict:
     }
 
 
-@router.get("/llm-wiki/recall")
+@router.get("/llm-wiki/recall", dependencies=[Depends(verify_token)])
 async def llm_wiki_recall(q: str, limit: int = 5) -> dict:
     """召回测试：给定问题，返回召回的 wiki 页面（不调 LLM）
 
@@ -1145,7 +1145,7 @@ async def llm_wiki_lint(include_stale: bool = True) -> dict:
     return report.to_dict()
 
 
-@router.get("/llm-wiki/lint/suggestions")
+@router.get("/llm-wiki/lint/suggestions", dependencies=[Depends(verify_token)])
 async def llm_wiki_lint_suggestions(limit: int = 20) -> dict:
     """建议需要补全的缺失 wiki 页面（基于死链被引次数）"""
     items = suggest_missing_pages(limit=limit)

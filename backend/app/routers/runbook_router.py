@@ -278,7 +278,7 @@ async def runbook_generate(payload: dict) -> dict:
     return result
 
 
-@router.get("/runbook/preview")
+@router.get("/runbook/preview", dependencies=[Depends(verify_token)])
 async def runbook_preview(
     symptom: str,
     service: str = "",
