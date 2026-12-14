@@ -15,12 +15,14 @@
 
 from __future__ import annotations
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth import require_role, verify_token
 from app.storage import get_document_store, get_pipeline_tracker
 
+logger = structlog.get_logger()
 router = APIRouter()
 
 VALID_STAGES = ["parse", "extract", "compile", "index"]
@@ -223,12 +225,16 @@ async def reprocess_doc(doc_id: str, body: ReprocessRequest) -> dict:
     from app.knowledge import get_wiki_compiler
 
     compiler = get_wiki_compiler()
-    result = await compiler.compile_raw_to_wiki(
-        doc_id,
-        force=body.force,
-        pipeline_run_id=run_id if body.start_from_stage != "parse" else None,
-        start_from_stage=body.start_from_stage,
-    )
+    try:
+        result = await compiler.compile_raw_to_wiki(
+            doc_id,
+            force=body.force,
+            pipeline_run_id=run_id if body.start_from_stage != "parse" else None,
+            start_from_stage=body.start_from_stage,
+        )
+    except Exception as e:
+        logger.error("reprocess_doc_failed", doc_id=doc_id, error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
 
     return {
         "doc_id": doc_id,
@@ -267,12 +273,16 @@ async def reprocess_run(run_id: str, body: ReprocessRequest) -> dict:
     from app.knowledge import get_wiki_compiler
 
     compiler = get_wiki_compiler()
-    result = await compiler.compile_raw_to_wiki(
-        doc_id,
-        force=body.force,
-        pipeline_run_id=run_id if body.start_from_stage != "parse" else None,
-        start_from_stage=body.start_from_stage,
-    )
+    try:
+        result = await compiler.compile_raw_to_wiki(
+            doc_id,
+            force=body.force,
+            pipeline_run_id=run_id if body.start_from_stage != "parse" else None,
+            start_from_stage=body.start_from_stage,
+        )
+    except Exception as e:
+        logger.error("reprocess_run_failed", run_id=run_id, error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
 
     return {
         "run_id": run_id,

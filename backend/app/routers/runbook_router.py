@@ -14,6 +14,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -23,6 +24,7 @@ from app.knowledge import get_graph_store, get_pipeline, get_runbook_generator
 from app.search import get_search_engine
 from app.storage import get_version_control
 
+logger = structlog.get_logger()
 router = APIRouter()
 
 
@@ -42,12 +44,16 @@ def _sse_event(event_type: str, data: dict) -> str:
 @router.post("/doc/generate", dependencies=[Depends(verify_token)])
 async def generate_document(req: DocGenRequest) -> dict:
     """多智能体文档生成（完整流水线）"""
-    pipeline = get_pipeline()
-    state = await pipeline.generate(
-        request=req.request,
-        context=req.context,
-        max_iterations=req.max_iterations,
-    )
+    try:
+        pipeline = get_pipeline()
+        state = await pipeline.generate(
+            request=req.request,
+            context=req.context,
+            max_iterations=req.max_iterations,
+        )
+    except Exception as e:
+        logger.error("generate_document_failed", error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
     return {
         "document": state.get("final_document", ""),
         "outline": state.get("outline", []),
@@ -208,11 +214,15 @@ async def generate_from_knowledge(req: DocGenRequest) -> dict:
         except Exception:
             pass  # Neo4j 不可用时跳过
 
-    state = await pipeline.generate(
-        request=req.request,
-        context=context,
-        max_iterations=req.max_iterations,
-    )
+    try:
+        state = await pipeline.generate(
+            request=req.request,
+            context=context,
+            max_iterations=req.max_iterations,
+        )
+    except Exception as e:
+        logger.error("generate_from_knowledge_failed", error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
     return {
         "document": state.get("final_document", ""),
         "outline": state.get("outline", []),
@@ -250,7 +260,10 @@ async def runbook_generate(payload: dict) -> dict:
     try:
         result = gen.generate(symptom, service, host, max_docs)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:
+        logger.error("runbook_generate_failed", symptom=symptom, error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
 
     # 可选：发布为 Wiki
     if publish:
@@ -325,7 +338,10 @@ async def runbook_generate_llm(payload: dict) -> dict:
     try:
         result = await gen.generate_async(symptom, service, host, max_docs)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:
+        logger.error("runbook_generate_llm_failed", symptom=symptom, error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
 
     # 可选：发布为 Wiki
     if publish:

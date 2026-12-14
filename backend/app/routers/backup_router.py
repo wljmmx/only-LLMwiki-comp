@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -20,6 +21,7 @@ from app.ha.backup import (
     verify_backup,
 )
 
+logger = structlog.get_logger()
 router = APIRouter()
 
 
@@ -45,8 +47,12 @@ async def create_backup() -> dict:
 @router.get("/system/backups", dependencies=[Depends(require_role("admin"))])
 async def get_backups() -> dict:
     """列出所有可用备份"""
-    backups = list_backups()
-    return {"backups": backups, "count": len(backups)}
+    try:
+        backups = list_backups()
+        return {"backups": backups, "count": len(backups)}
+    except Exception as e:
+        logger.error("list_backups_failed", error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
 
 
 @router.get(
@@ -60,6 +66,9 @@ async def verify_backup_endpoint(timestamp: str) -> dict:
         return result
     except FileNotFoundError as e:
         raise HTTPException(404, str(e)) from e
+    except Exception as e:
+        logger.error("verify_backup_failed", timestamp=timestamp, error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
 
 
 @router.post(
@@ -78,3 +87,6 @@ async def restore_backup(timestamp: str, req: RestoreRequest | None = None) -> d
         return result
     except FileNotFoundError as e:
         raise HTTPException(404, str(e)) from e
+    except Exception as e:
+        logger.error("restore_backup_failed", timestamp=timestamp, error=str(e))
+        raise HTTPException(500, f"操作失败: {e}") from e
