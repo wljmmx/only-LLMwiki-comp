@@ -143,24 +143,37 @@ class DocumentStore:
 
         now = datetime.now(timezone.utc).isoformat()
         conn = _get_db()
-        conn.execute(
-            """INSERT INTO documents
-               (doc_id, filename, format, ext, checksum, stored_path,
-                size_bytes, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'uploaded', ?, ?)""",
-            (
-                doc_id,
-                filename,
-                fmt,
-                ext,
-                checksum,
-                str(stored_path),
-                len(content),
-                now,
-                now,
-            ),
-        )
-        conn.commit()
+        try:
+            conn.execute(
+                """INSERT INTO documents
+                   (doc_id, filename, format, ext, checksum, stored_path,
+                    size_bytes, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'uploaded', ?, ?)""",
+                (
+                    doc_id,
+                    filename,
+                    fmt,
+                    ext,
+                    checksum,
+                    str(stored_path),
+                    len(content),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            # P1-11: 并发写入相同 checksum 时 INSERT 触发 UNIQUE 约束，
+            # 说明另一个请求已保存了相同文档，清理孤儿文件后返回已有文档
+            logger.info("doc_dedup_race_resolved", doc_id=doc_id, checksum=checksum[:12])
+            existing = self._find_by_checksum(checksum)
+            if existing:
+                try:
+                    stored_path.unlink(missing_ok=True)
+                except Exception:  # noqa: BLE001
+                    pass
+                return existing
+            raise
         logger.info("doc_saved", doc_id=doc_id, filename=filename, size=len(content))
         return self.get(doc_id)
 

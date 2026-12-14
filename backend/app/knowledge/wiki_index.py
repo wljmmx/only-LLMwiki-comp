@@ -288,6 +288,8 @@ def rebuild_index(
         sharded=sharded,
         shards=len(shards_info),
     )
+    # P1-2: 重建后失效 pages 缓存，确保 list_wiki_pages 立即返回新数据
+    invalidate_pages_cache()
     return {
         "pages_count": len(pages),
         "orphans_count": len(orphan_slugs),

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -112,63 +113,67 @@ class SearchEngine:
     ) -> None:
         """添加/更新文档索引"""
         conn = _get_db()
-        # 先删除旧索引
-        conn.execute("DELETE FROM docs_fts WHERE doc_id = ?", (doc_id,))
-        conn.execute("DELETE FROM doc_embeddings WHERE doc_id = ?", (doc_id,))
-        conn.execute("DELETE FROM doc_snippets WHERE doc_id = ?", (doc_id,))
+        try:
+            # 先删除旧索引
+            conn.execute("DELETE FROM docs_fts WHERE doc_id = ?", (doc_id,))
+            conn.execute("DELETE FROM doc_embeddings WHERE doc_id = ?", (doc_id,))
+            conn.execute("DELETE FROM doc_snippets WHERE doc_id = ?", (doc_id,))
 
-        # P2-1.5: 双端预分词 —— index 侧用 jieba 切分后写空格分隔文本
-        # 这样 FTS5 unicode61 tokenizer 看到的就是已切分的 token，与 query 侧一致
-        mode = get_settings().search_tokenizer
-        tokenized_title = tokenize_to_string(title or "", mode=mode)
-        tokenized_content = tokenize_to_string(content[:50000] if content else "", mode=mode)
+            # P2-1.5: 双端预分词 —— index 侧用 jieba 切分后写空格分隔文本
+            mode = get_settings().search_tokenizer
+            tokenized_title = tokenize_to_string(title or "", mode=mode)
+            tokenized_content = tokenize_to_string(content[:50000] if content else "", mode=mode)
 
-        # FTS5 全文索引（存分词后的文本）
-        conn.execute(
-            "INSERT INTO docs_fts (doc_id, title, content, format) VALUES (?, ?, ?, ?)",
-            (doc_id, tokenized_title, tokenized_content, fmt),
-        )
-
-        # P2-1.5: doc_snippets 存原始文本（用于搜索结果 snippet/title 展示）
-        # 与 docs_fts 一一对应，避免展示分词后的破碎文本
-        conn.execute(
-            "INSERT INTO doc_snippets (doc_id, title, content, created_at) VALUES (?, ?, ?, ?)",
-            (
-                doc_id,
-                title or "",
-                content[:50000] if content else "",
-                datetime.now(timezone.utc).isoformat(),
-            ),
-        )
-
-        # 向量索引
-        if embedding:
+            # FTS5 全文索引（存分词后的文本）
             conn.execute(
-                """INSERT INTO doc_embeddings (doc_id, title, embedding, dim, created_at)
-                   VALUES (?, ?, ?, ?, ?)""",
+                "INSERT INTO docs_fts (doc_id, title, content, format) VALUES (?, ?, ?, ?)",
+                (doc_id, tokenized_title, tokenized_content, fmt),
+            )
+
+            # P2-1.5: doc_snippets 存原始文本（用于搜索结果 snippet/title 展示）
+            conn.execute(
+                "INSERT INTO doc_snippets (doc_id, title, content, created_at) VALUES (?, ?, ?, ?)",
                 (
                     doc_id,
                     title or "",
-                    json.dumps(embedding),
-                    len(embedding),
+                    content[:50000] if content else "",
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
-        conn.commit()
-        logger.info(
-            "search_indexed",
-            doc_id=doc_id,
-            has_embedding=bool(embedding),
-            dim=len(embedding) if embedding else 0,
-        )
+
+            # 向量索引
+            if embedding:
+                conn.execute(
+                    """INSERT INTO doc_embeddings (doc_id, title, embedding, dim, created_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        doc_id,
+                        title or "",
+                        json.dumps(embedding),
+                        len(embedding),
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
+            conn.commit()
+            logger.info(
+                "search_indexed",
+                doc_id=doc_id,
+                has_embedding=bool(embedding),
+                dim=len(embedding) if embedding else 0,
+            )
+        finally:
+            conn.close()  # P0-1: 修复连接泄漏
 
     def remove_index(self, doc_id: str) -> None:
         """删除文档索引"""
         conn = _get_db()
-        conn.execute("DELETE FROM docs_fts WHERE doc_id = ?", (doc_id,))
-        conn.execute("DELETE FROM doc_embeddings WHERE doc_id = ?", (doc_id,))
-        conn.execute("DELETE FROM doc_snippets WHERE doc_id = ?", (doc_id,))
-        conn.commit()
+        try:
+            conn.execute("DELETE FROM docs_fts WHERE doc_id = ?", (doc_id,))
+            conn.execute("DELETE FROM doc_embeddings WHERE doc_id = ?", (doc_id,))
+            conn.execute("DELETE FROM doc_snippets WHERE doc_id = ?", (doc_id,))
+            conn.commit()
+        finally:
+            conn.close()  # P0-1: 修复连接泄漏
 
     # P1: 增量更新索引（仅更新/插入，不先删除再插入）
     def incremental_update(self, doc_id: str, title: str, content: str, fmt: str) -> None:
@@ -214,7 +219,12 @@ class SearchEngine:
 
         优化：从 doc_snippets 的原始内容重新分词（而非备份恢复旧 token），
         确保 jieba 词典/版本更新后索引同步刷新。
+        P1-5: 加锁防止并发 rebuild 互相 DROP 表。
         """
+        with _rebuild_lock:
+            return self._rebuild_index_impl()
+
+    def _rebuild_index_impl(self) -> int:
         conn = _get_db()
         try:
             # Step 1: 备份旧数据（docs_fts 分词文本 + doc_snippets 原文 + embeddings）
@@ -280,8 +290,7 @@ class SearchEngine:
             return backup_count
         except Exception as e:
             logger.error("search_index_rebuild_failed", error=str(e))
-            # 尝试从备份恢复（注意：docs_fts 必须重建为 FTS5 虚拟表，
-            # 不能 CREATE TABLE AS SELECT 否则退化为普通表、MATCH 失效）
+            # P1-6: 恢复路径不吞没错误，记录后重新 raise
             try:
                 conn.executescript("""
                     DROP TABLE IF EXISTS docs_fts;
@@ -298,8 +307,8 @@ class SearchEngine:
                     DROP TABLE IF EXISTS doc_embeddings_backup;
                 """)
                 conn.commit()
-            except Exception:
-                pass
+            except Exception as recovery_err:
+                logger.error("search_index_rebuild_recovery_failed", error=str(recovery_err))
             raise
         finally:
             conn.close()
@@ -453,52 +462,49 @@ class SearchEngine:
         if not query.strip():
             return {}
         conn = _get_db()
-        # P2-1.5: query 侧同样用 jieba 预分词，与 index 侧保持一致
-        # 否则中文 query 会被 FTS5 unicode61 整段当一个 token，无法匹配分词后的索引
-        mode = get_settings().search_tokenizer
-        tokens = tokenize(query, mode=mode)
-        if not tokens:
-            return {}
-        if raw_query:
-            # 透传：调用方已构造好 FTS5 语法（OR/phrase），不再重复分词
-            safe_query = query
-        else:
-            safe_query = " ".join(tokens)
         try:
-            # docs_fts 中 title/content 已是分词文本，无需在 SELECT 中取展示用字段
-            rows = conn.execute(
-                """SELECT doc_id, format, bm25(docs_fts) as score
-                   FROM docs_fts WHERE docs_fts MATCH ?
-                   ORDER BY score LIMIT ?""",
-                (safe_query, limit),
-            ).fetchall()
-        except sqlite3.OperationalError:
-            return {}
-
-        results = {}
-        for r in rows:
-            raw_score = r["score"]
-            score = 1.0 / (1.0 + math.exp(raw_score)) if raw_score > -50 else 1.0
-            # P2-1.5: 展示用的 title/snippet 从 doc_snippets 取原始内容
-            # docs_fts 中存的是分词后文本，直接展示会出现 "nginx 502 故障 排查" 这种破碎形式
-            snippet_row = conn.execute(
-                "SELECT title, substr(content, 1, 200) as snippet FROM doc_snippets WHERE doc_id = ?",
-                (r["doc_id"],),
-            ).fetchone()
-            if snippet_row:
-                title = snippet_row["title"] or ""
-                snippet = snippet_row["snippet"] or ""
+            # P2-1.5: query 侧同样用 jieba 预分词，与 index 侧保持一致
+            mode = get_settings().search_tokenizer
+            tokens = tokenize(query, mode=mode)
+            if not tokens:
+                return {}
+            if raw_query:
+                safe_query = query
             else:
-                # 兼容旧数据（doc_snippets 缺失时回退为空字符串）
-                title = ""
-                snippet = ""
-            results[r["doc_id"]] = {
-                "title": title,
-                "format": r["format"],
-                "snippet": snippet,
-                "score": score,
-            }
-        return results
+                safe_query = " ".join(tokens)
+            try:
+                rows = conn.execute(
+                    """SELECT doc_id, format, bm25(docs_fts) as score
+                       FROM docs_fts WHERE docs_fts MATCH ?
+                       ORDER BY score LIMIT ?""",
+                    (safe_query, limit),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return {}
+
+            results = {}
+            for r in rows:
+                raw_score = r["score"]
+                score = 1.0 / (1.0 + math.exp(raw_score)) if raw_score > -50 else 1.0
+                snippet_row = conn.execute(
+                    "SELECT title, substr(content, 1, 200) as snippet FROM doc_snippets WHERE doc_id = ?",
+                    (r["doc_id"],),
+                ).fetchone()
+                if snippet_row:
+                    title = snippet_row["title"] or ""
+                    snippet = snippet_row["snippet"] or ""
+                else:
+                    title = ""
+                    snippet = ""
+                results[r["doc_id"]] = {
+                    "title": title,
+                    "format": r["format"],
+                    "snippet": snippet,
+                    "score": score,
+                }
+            return results
+        finally:
+            conn.close()  # P0-1: 修复连接泄漏
 
     def _vector_search(
         self, query_embedding: list[float] | None, limit: int
@@ -510,58 +516,60 @@ class SearchEngine:
         if not query_embedding:
             return {}
         conn = _get_db()
-        rows = conn.execute(
-            "SELECT doc_id, title, embedding FROM doc_embeddings"
-        ).fetchall()
+        try:
+            rows = conn.execute(
+                "SELECT doc_id, title, embedding FROM doc_embeddings"
+            ).fetchall()
 
-        # 收集所有向量化结果，再取 top-limit
-        scored: list[tuple[str, dict, float]] = []
-        if _HAS_NUMPY:
-            q_vec = np.asarray(query_embedding, dtype=np.float32)
-            q_norm = float(np.linalg.norm(q_vec))
-            if q_norm == 0:
-                return {}
-            q_unit = q_vec / q_norm
-            for r in rows:
-                try:
-                    doc_emb = json.loads(r["embedding"])
-                except (json.JSONDecodeError, TypeError):
-                    continue
-                d_vec = np.asarray(doc_emb, dtype=np.float32)
-                if d_vec.shape != q_vec.shape:
-                    continue
-                d_norm = float(np.linalg.norm(d_vec))
-                if d_norm == 0:
-                    continue
-                # cosine = dot(q_unit, d_unit)
-                score = float(np.dot(q_unit, d_vec / d_norm))
-                scored.append(
-                    (
-                        r["doc_id"],
-                        {"title": r["title"], "format": "", "snippet": ""},
-                        score,
+            # 收集所有向量化结果，再取 top-limit
+            scored: list[tuple[str, dict, float]] = []
+            if _HAS_NUMPY:
+                q_vec = np.asarray(query_embedding, dtype=np.float32)
+                q_norm = float(np.linalg.norm(q_vec))
+                if q_norm == 0:
+                    return {}
+                q_unit = q_vec / q_norm
+                for r in rows:
+                    try:
+                        doc_emb = json.loads(r["embedding"])
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+                    d_vec = np.asarray(doc_emb, dtype=np.float32)
+                    if d_vec.shape != q_vec.shape:
+                        continue
+                    d_norm = float(np.linalg.norm(d_vec))
+                    if d_norm == 0:
+                        continue
+                    score = float(np.dot(q_unit, d_vec / d_norm))
+                    scored.append(
+                        (
+                            r["doc_id"],
+                            {"title": r["title"], "format": "", "snippet": ""},
+                            score,
+                        )
                     )
-                )
-        else:
-            for r in rows:
-                try:
-                    doc_emb = json.loads(r["embedding"])
-                except (json.JSONDecodeError, TypeError):
-                    continue
-                score = self._cosine_similarity(query_embedding, doc_emb)
-                scored.append(
-                    (
-                        r["doc_id"],
-                        {"title": r["title"], "format": "", "snippet": ""},
-                        score,
+            else:
+                for r in rows:
+                    try:
+                        doc_emb = json.loads(r["embedding"])
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+                    score = self._cosine_similarity(query_embedding, doc_emb)
+                    scored.append(
+                        (
+                            r["doc_id"],
+                            {"title": r["title"], "format": "", "snippet": ""},
+                            score,
+                        )
                     )
-                )
 
-        scored.sort(key=lambda x: x[2], reverse=True)
-        return {
-            doc_id: {**meta, "score": score}
-            for doc_id, meta, score in scored[:limit]
-        }
+            scored.sort(key=lambda x: x[2], reverse=True)
+            return {
+                doc_id: {**meta, "score": score}
+                for doc_id, meta, score in scored[:limit]
+            }
+        finally:
+            conn.close()  # P0-1: 修复连接泄漏
 
     @staticmethod
     def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -578,19 +586,23 @@ class SearchEngine:
     def get_stats(self) -> dict:
         """索引统计"""
         conn = _get_db()
-        fts_count = conn.execute("SELECT COUNT(*) as cnt FROM docs_fts").fetchone()
-        emb_count = conn.execute(
-            "SELECT COUNT(*) as cnt FROM doc_embeddings"
-        ).fetchone()
-        return {
-            "indexed_docs": fts_count["cnt"] if fts_count else 0,
-            "vectorized_docs": emb_count["cnt"] if emb_count else 0,
-            "numpy_enabled": _HAS_NUMPY,
-        }
+        try:
+            fts_count = conn.execute("SELECT COUNT(*) as cnt FROM docs_fts").fetchone()
+            emb_count = conn.execute(
+                "SELECT COUNT(*) as cnt FROM doc_embeddings"
+            ).fetchone()
+            return {
+                "indexed_docs": fts_count["cnt"] if fts_count else 0,
+                "vectorized_docs": emb_count["cnt"] if emb_count else 0,
+                "numpy_enabled": _HAS_NUMPY,
+            }
+        finally:
+            conn.close()  # P0-1: 修复连接泄漏
 
 
 # 全局单例
 _engine: SearchEngine | None = None
+_rebuild_lock = threading.Lock()  # P1-5: rebuild_index 线程安全
 
 
 def get_search_engine() -> SearchEngine:

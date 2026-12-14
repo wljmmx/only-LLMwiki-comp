@@ -27,6 +27,7 @@ P3-5 升级：规则召回 + LLM 编译成 wiki 风格 Runbook
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -220,8 +221,10 @@ class RunbookGenerator:
         if not symptom:
             raise ValueError("symptom 不能为空")
 
-        # 复用 generate() 的召回逻辑
-        result = self.generate(symptom, service, host, max_docs)
+        # P1-4: 用 asyncio.to_thread 避免同步 generate() 阻塞事件循环
+        result = await asyncio.to_thread(
+            self.generate, symptom, service, host, max_docs
+        )
 
         # LLM 编译正文
         sources = RunbookSources(

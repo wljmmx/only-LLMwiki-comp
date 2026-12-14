@@ -530,7 +530,7 @@ async def _check_contradictions_semantic(
             temperature=0.0,
             max_tokens=2000,
         )
-        text = resp.content.strip()
+        text = resp.text.strip()  # P1-3: LLMResponse 只有 .text 属性，.content 不存在
         # 清理 markdown 代码块
         if text.startswith("```"):
             text = re.sub(r"^```\w*\n?", "", text)

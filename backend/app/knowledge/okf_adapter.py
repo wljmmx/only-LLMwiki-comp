@@ -851,6 +851,11 @@ def import_bundle_tarball(
     tarball_path = Path(tarball_path)
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(tarball_path, "r:gz") as tar:
+            # P1-12: 校验成员路径，防止 tar 路径穿越
+            for member in tar.getmembers():
+                member_path = Path(member.name)
+                if member_path.is_absolute() or ".." in member_path.parts:
+                    raise ValueError(f"tarball 包含非法路径: {member.name}")
             tar.extractall(tmp)
         # 查找 bundle 根目录（含 index.md 或任意 .md 的顶层目录）
         tmp_path = Path(tmp)

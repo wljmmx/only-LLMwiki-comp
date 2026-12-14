@@ -198,6 +198,11 @@ async def validate_okf_bundle_endpoint(file: UploadFile = File(...)) -> dict:
         bundle_dir = Path(tmp) / "extracted"
         try:
             with tarfile.open(tarball_path, "r:gz") as tar:
+                # P1-12: 校验成员路径，防止 tar 路径穿越（../ 或绝对路径）
+                for member in tar.getmembers():
+                    member_path = Path(member.name)
+                    if member_path.is_absolute() or ".." in member_path.parts:
+                        raise ValueError(f"tarball 包含非法路径: {member.name}")
                 tar.extractall(bundle_dir)
         except Exception as e:
             raise HTTPException(400, f"tarball 解压失败: {e}")

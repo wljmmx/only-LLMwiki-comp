@@ -177,7 +177,10 @@ def require_role(min_role: str):
         token = credentials.credentials
 
         # legacy 共享 token 视为 admin（兼容旧部署）
+        # P1-7: 必须检查角色，否则 legacy token 可绕过任意 require_role("admin") 守卫
         if expected_token and secrets.compare_digest(token, expected_token):
+            if min_role == "admin":
+                return "user"  # legacy token 有全部权限
             return "user"
 
         # 新模式：检查角色

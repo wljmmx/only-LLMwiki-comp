@@ -360,10 +360,15 @@ class AuthStore:
             conn.close()
 
     def _record_failed_login(self, conn: sqlite3.Connection, user_id: int) -> None:
-        """P0-5: 记录登录失败，达到阈值则锁定账户"""
+        """P0-5: 记录登录失败，达到阈值则锁定账户
+
+        P1-9: 使用 BEGIN IMMEDIATE 排他锁，防止并发登录绕过锁定阈值。
+        """
         MAX_FAILURES = 5
         LOCK_DURATION_MINUTES = 15
 
+        # P1-9: 排他锁保证 read-modify-write 原子性
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT failed_login_count FROM users WHERE id = ?", (user_id,)
         ).fetchone()

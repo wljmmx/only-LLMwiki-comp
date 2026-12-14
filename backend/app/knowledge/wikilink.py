@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 import threading
@@ -292,7 +293,8 @@ def get_orphan_slugs(known_slugs: set[str]) -> list[str]:
     """
     if not known_slugs:
         return []
-    cache_key = f"orphan:{len(known_slugs)}"
+    # P1-1: 缓存键用 slug 集合的 hash，避免不同集合同长度碰撞
+    cache_key = f"orphan:{hashlib.md5(str(sorted(known_slugs)).encode()).hexdigest()}"
     with _link_cache_lock:
         entry = _link_cache.get(cache_key)
         if entry is not None:
@@ -321,7 +323,7 @@ def get_all_deadlinks(existing_slugs: set[str]) -> list[DeadLink]:
     Returns:
         DeadLink 列表
     """
-    cache_key = f"deadlinks:{len(existing_slugs)}"
+    cache_key = f"deadlinks:{hashlib.md5(str(sorted(existing_slugs)).encode()).hexdigest()}"
     with _link_cache_lock:
         entry = _link_cache.get(cache_key)
         if entry is not None:

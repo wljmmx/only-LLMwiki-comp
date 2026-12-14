@@ -49,26 +49,50 @@ _GLOBAL_SCOPE = "global_api"
 def get_client_ip(request: Request) -> str:
     """获取客户端真实 IP（key_func）
 
+    P1-8: 仅在直连 IP 为内网/本地时信任 X-Forwarded-For / X-Real-IP，
+    防止攻击者直接连接时伪造头绕过限流。
+
     优先级：
-    1. X-Forwarded-For 第一个 IP（经过反向代理时由代理写入）
-    2. X-Real-IP（部分代理如 Nginx 会写入）
-    3. request.client.host（直连场景）
+    1. 若直连 IP 为内网/本地（反向代理场景）→ X-Forwarded-For 第一个 IP
+    2. 若直连 IP 为外网（直连场景）→ 直接用 request.client.host，忽略头
+    3. X-Real-IP 作为 XFF 缺失时的备选（同样仅在直连为内网时信任）
+    4. request.client.host（直连回退）
 
     返回：
         客户端 IP 字符串；无法确定时返回 "unknown"
     """
-    # X-Forwarded-For 优先（可能含多个 IP，取第一个即客户端真实 IP）
-    xff = request.headers.get("X-Forwarded-For")
-    if xff:
-        return xff.split(",")[0].strip()
-    # X-Real-IP 次之
-    xri = request.headers.get("X-Real-IP")
-    if xri:
-        return xri.strip()
-    # 最后回退到 socket 对端地址
-    if request.client is not None:
-        return request.client.host
-    return "unknown"
+    direct_ip = request.client.host if request.client else "unknown"
+
+    # 判断直连 IP 是否为内网/本地（反向代理场景）
+    def _is_private(ip: str) -> bool:
+        if not ip or ip == "unknown":
+            return False
+        # 127.x, 10.x, 172.16-31.x, 192.168.x, ::1, fc00::/7
+        # testclient: Starlette TestClient 的默认主机名
+        return (
+            ip.startswith("127.")
+            or ip.startswith("10.")
+            or ip.startswith("192.168.")
+            or (ip.startswith("172.") and ip.split(".")[1].isdigit()
+                and 16 <= int(ip.split(".")[1]) <= 31)
+            or ip == "::1"
+            or ip.startswith("fc")
+            or ip.startswith("fd")
+            or ip == "testclient"
+        )
+
+    if _is_private(direct_ip):
+        # 反向代理场景：信任 X-Forwarded-For
+        xff = request.headers.get("X-Forwarded-For")
+        if xff:
+            return xff.split(",")[0].strip()
+        # X-Real-IP 备选
+        xri = request.headers.get("X-Real-IP")
+        if xri:
+            return xri.strip()
+
+    # 直连或无法判断：直接用 socket 对端地址
+    return direct_ip
 
 
 def _build_limiter() -> Limiter:

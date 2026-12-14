@@ -99,7 +99,9 @@ class VersionControl:
                         "reason": "内容无变化",
                     }
 
-            conn.execute(
+            # P1-10: 用 cursor.rowcount 判断 INSERT OR IGNORE 是否被跳过
+            # conn.total_changes 是连接级累计值，ConnectionPool 复用连接时不可靠
+            cursor = conn.execute(
                 """INSERT OR IGNORE INTO document_versions
                    (doc_key, version, title, content, checksum, author, change_summary, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -117,7 +119,7 @@ class VersionControl:
 
             # 如果 INSERT OR IGNORE 因为 UNIQUE 冲突被跳过（极端并发竞态），
             # 重读当前最新版本号
-            if conn.total_changes == 0:
+            if cursor.rowcount == 0:
                 row = conn.execute(
                     "SELECT MAX(version) as max_ver FROM document_versions WHERE doc_key = ?",
                     (doc_key,),
