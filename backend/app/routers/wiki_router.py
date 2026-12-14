@@ -36,26 +36,28 @@ async def wiki_list(limit: int = 50, offset: int = 0) -> dict:
     """列出已发布的 Wiki 文档"""
     vc = get_version_control()
     # Wiki 文档以 wiki: 前缀存储
-    conn = vc._get_db() if hasattr(vc, "_get_db") else None
     conn = get_vc_db()
-    rows = conn.execute(
-        """SELECT DISTINCT doc_key FROM document_versions
-           WHERE doc_key LIKE 'wiki:%' ORDER BY doc_key LIMIT ? OFFSET ?""",
-        (limit, offset),
-    ).fetchall()
-    wiki_docs = []
-    for r in rows:
-        latest = vc.get_latest(r["doc_key"])
-        if latest:
-            wiki_docs.append(
-                {
-                    "slug": r["doc_key"].replace("wiki:", "", 1),
-                    "title": latest["title"],
-                    "version": latest["version"],
-                    "updated_at": latest["created_at"],
-                }
-            )
-    return {"documents": wiki_docs, "count": len(wiki_docs)}
+    try:
+        rows = conn.execute(
+            """SELECT DISTINCT doc_key FROM document_versions
+               WHERE doc_key LIKE 'wiki:%' ORDER BY doc_key LIMIT ? OFFSET ?""",
+            (limit, offset),
+        ).fetchall()
+        wiki_docs = []
+        for r in rows:
+            latest = vc.get_latest(r["doc_key"])
+            if latest:
+                wiki_docs.append(
+                    {
+                        "slug": r["doc_key"].replace("wiki:", "", 1),
+                        "title": latest["title"],
+                        "version": latest["version"],
+                        "updated_at": latest["created_at"],
+                    }
+                )
+        return {"documents": wiki_docs, "count": len(wiki_docs)}
+    finally:
+        conn.close()  # P2/P3: 修复死代码+连接泄漏
 
 
 @router.get("/wiki/{slug}", dependencies=[Depends(verify_token)])

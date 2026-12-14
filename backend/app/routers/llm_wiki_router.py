@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime, timezone
 
 import structlog
@@ -770,22 +771,22 @@ async def llm_wiki_page_put(
     # 9. backlink 重建（update_backlinks 已做差量：先删后插）
     try:
         update_backlinks(slug, new_content)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("backlink_rebuild_failed", slug=slug, error=str(e))
 
     # 10. index 重建（不阻塞主流程）
     try:
         rebuild_index()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("index_rebuild_failed", error=str(e))
 
     # 11. 搜索索引刷新
     try:
         from app.search import get_search_engine
 
         get_search_engine().index_document(doc_key, title, new_content, "wiki")
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("search_index_refresh_failed", slug=slug, error=str(e))
 
     # 12. webhook 事件
     try:
@@ -801,16 +802,16 @@ async def llm_wiki_page_put(
                 "change_summary": body.change_summary,
             },
         )
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("webhook_dispatch_failed", slug=slug, error=str(e))
 
     # 13. 业务指标埋点
     try:
         from app.observability import record_business_metric
 
         record_business_metric("wiki_page_edited_total")
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("metric_record_failed", error=str(e))
 
     # 14. 知识图谱同步（P0-4: 人工编辑 Wiki 后同步到 Neo4j）
     try:
@@ -833,8 +834,8 @@ async def llm_wiki_page_put(
         )
         graph_store.upsert_entity(entity)
         # graph sync logged at debug level via graph_store
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("graph_sync_failed", slug=slug, error=str(e))
 
     return {
         "slug": slug,
@@ -881,15 +882,15 @@ def _delete_wiki_page(slug: str) -> tuple[bool, int]:
     try:
         from app.search import get_search_engine
         get_search_engine().remove_index(doc_key)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("search_index_remove_failed", slug=slug, error=str(e))
 
     # 触发 webhook
     try:
         from app.webhooks import dispatch_event
         dispatch_event("wiki.page.deleted", {"slug": slug, "versions_removed": count})
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("webhook_dispatch_failed", slug=slug, error=str(e))
 
     return (True, count)
 
@@ -1521,7 +1522,6 @@ async def llm_wiki_maintenance_fix_deadlinks(body: FixDeadlinksRequest) -> dict:
         for target in dead_targets:
             # 移除形如 [[target]] 或 [[target|display]] 的引用
             # 替换为 display 文本（如果有）或空字符串
-            import re
             # 匹配 [[target]] 或 [[target|display]]
             pattern = rf'\[\[{re.escape(target)}(\|([^\]]+))?\]\]'
             match = re.search(pattern, new_content)
