@@ -1171,8 +1171,29 @@ class WikiCompiler:
 
                     if _multi_split:
                         # 每个编译结果生成独立 wiki 页面
-                        _split_groups = [(f"topic-{i}", [cr])
-                                         for i, cr in enumerate(comp_results)]
+                        # P0-fix: slug 用编译内容 H1 标题（非通用 topic-{index}），
+                        # 使同类内容跨文档合并、不同内容不碰撞
+                        # P0-fix: 同 slug 的多个编译结果合并为一组（避免重复页面）
+                        _slug_to_results: dict[str, list] = {}
+                        _slug_order: list[str] = []
+                        for _i, _cr in enumerate(comp_results):
+                            _cr_body = _cr.get('compiled_content', '')
+                            _cr_slug = ""
+                            # 从编译内容提取 H1 标题作为 slug
+                            for _line in _cr_body.splitlines():
+                                if _line.startswith("# ") and not _line.startswith("## "):
+                                    _cr_slug = _slugify(_line[2:].strip())
+                                    break
+                            if not _cr_slug:
+                                # 回退：用段落前 30 字符生成 slug
+                                _cr_slug = _slugify(_cr_body[:30]) or f"topic-{_i}"
+                            if _cr_slug not in _slug_to_results:
+                                _slug_to_results[_cr_slug] = []
+                                _slug_order.append(_cr_slug)
+                            _slug_to_results[_cr_slug].append(_cr)
+                        _split_groups = [
+                            (slug, _slug_to_results[slug]) for slug in _slug_order
+                        ]
                     else:
                         _split_groups = [(section, comp_results)]
 
@@ -1182,21 +1203,15 @@ class WikiCompiler:
                         section_content_parts = [cr['compiled_content'] for cr in _split_results]
                         section_body = "\n\n".join(section_content_parts)
 
-                        # P0-fix: 使用 md5 稳定哈希替代 hash()（PYTHONHASHSEED 随机化）
+                        # P0-fix: slug 已从 H1 标题提取（_split_groups 中），
+                        # 此处仅做兜底
                         import hashlib as _hl
                         _stable_hash = _hl.md5(_split_section.encode("utf-8")).hexdigest()[:8]
-                        section_slug = _slugify(_split_section) or f"section-{_stable_hash}"
-                        if not section_slug:
-                            section_slug = f"section-{_stable_hash}"
+                        section_slug = _split_section or f"section-{_stable_hash}"
 
-                        # P0-fix: 拆分时用段落标题作为页面标题
+                        # P0-fix: 页面标题 = H1 标题（拆分时）或 section 标题
                         if _multi_split:
                             _page_title = _split_section
-                            # 尝试从编译内容提取 H1 标题
-                            for _line in section_body.splitlines():
-                                if _line.startswith("# ") and not _line.startswith("## "):
-                                    _page_title = _line[2:].strip()
-                                    break
                         else:
                             _page_title = section
 
@@ -4032,8 +4047,8 @@ H{level}
                 )
                 self._last_graph_sync_warning = _now  # type: ignore[attr-defined]
 
-    # M1: 相似度阈值
-    _SIMILARITY_THRESHOLD = 0.8
+    # M1: 相似度阈值（P0-fix: 0.8→0.7，允许标题模糊匹配的页面合并）
+    _SIMILARITY_THRESHOLD = 0.7
 
     def _determine_page_type(self, section: str, body: str) -> str:
         """P0-fix: 内容类型感知——根据章节标题和正文内容判断页面类型
@@ -4052,6 +4067,38 @@ H{level}
         if any(kw in text for kw in ["配置", "参数", "部署", "环境", "service", "deployment"]):
             return "service"
         return "concept"
+
+    def _title_similarity(self, title_a: str, title_b: str) -> float:
+        """P0-fix: 标题模糊相似度
+
+        检测 H1 标题微差（如"结算规则" vs"结算规则补充"）：
+        - 子串包含 → 0.85
+        - 字符集 Jaccard > 0.6 → 0.7
+        - 共同前缀 > 60% → 0.6
+        """
+        if not title_a or not title_b:
+            return 0.0
+        a, b = title_a.lower().strip(), title_b.lower().strip()
+        # 子串包含
+        if a in b or b in a:
+            return 0.85
+        # 字符集 Jaccard
+        set_a, set_b = set(a), set(b)
+        if set_a and set_b:
+            jaccard = len(set_a & set_b) / len(set_a | set_b)
+            if jaccard > 0.6:
+                return 0.7
+        # 共同前缀
+        prefix_len = 0
+        for ca, cb in zip(a, b):
+            if ca == cb:
+                prefix_len += 1
+            else:
+                break
+        min_len = min(len(a), len(b))
+        if min_len > 0 and prefix_len / min_len > 0.6:
+            return 0.6
+        return 0.0
 
     def _find_similar_page(self, page: WikiPage) -> str | None:
         """M1: 查找与当前页面语义相似的已有页面
@@ -4074,15 +4121,24 @@ H{level}
         new_bow = self._build_bow(page.title, page.body_md)
 
         # P0: 批量预加载所有同类型已有页面的内容（单次 SQL 查询替代 N 次 get_latest）
+        # P0-fix: 同类型页面用余弦相似度 + 标题相似度
+        # 跨类型页面仅用标题相似度（≥0.85 才合并，避免误合并）
         same_type_keys = [
             _key_from_slug(ep["slug"])
             for ep in existing_pages
             if ep.get("type", "") == page.type and ep.get("slug", "") != page.slug
         ]
-        if not same_type_keys:
+        cross_type_keys = [
+            _key_from_slug(ep["slug"])
+            for ep in existing_pages
+            if ep.get("type", "") != page.type and ep.get("slug", "") != page.slug
+        ]
+
+        all_keys = same_type_keys + cross_type_keys
+        if not all_keys:
             return None
 
-        batch_data = self.vc.get_latest_batch(same_type_keys)
+        batch_data = self.vc.get_latest_batch(all_keys)
 
         best_slug: str | None = None
         best_score = 0.0
@@ -4091,9 +4147,6 @@ H{level}
             ep_slug = ep.get("slug", "")
             if not ep_slug or ep_slug == page.slug:
                 continue
-            # 只比较同类型页面
-            if ep.get("type", "") != page.type:
-                continue
 
             ep_key = _key_from_slug(ep_slug)
             ep_data = batch_data.get(ep_key)
@@ -4101,10 +4154,21 @@ H{level}
                 continue
             ep_title = ep.get("title", "")
             ep_body = ep_data.get("content", "")
-            ep_bow = self._build_bow(ep_title, ep_body)
-            score = _cosine_similarity(new_bow, ep_bow)
-            if score > best_score:
-                best_score = score
+
+            # 标题相似度（所有类型都算）
+            title_score = self._title_similarity(page.title, ep_title)
+
+            if ep.get("type", "") == page.type:
+                # 同类型：余弦相似度 + 标题相似度
+                ep_bow = self._build_bow(ep_title, ep_body)
+                score = _cosine_similarity(new_bow, ep_bow)
+                combined_score = max(score, title_score * 0.9)
+            else:
+                # 跨类型：仅标题相似度（≥0.85 才合并）
+                combined_score = title_score if title_score >= 0.85 else 0.0
+
+            if combined_score > best_score:
+                best_score = combined_score
                 best_slug = ep_slug
 
         if best_score >= self._SIMILARITY_THRESHOLD and best_slug:
