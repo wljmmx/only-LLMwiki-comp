@@ -69,6 +69,10 @@ def get_builtin_templates() -> list[DocumentTemplate]:
         _DEPLOYMENT_GUIDE_TEMPLATE,
         _ARCHITECTURE_DOC_TEMPLATE,
         _RUNBOOK_COLLECTION_TEMPLATE,
+        _SECURITY_COMPLIANCE_TEMPLATE,
+        _API_REFERENCE_TEMPLATE,
+        _CHANGE_MANAGEMENT_TEMPLATE,
+        _ONCALL_MANUAL_TEMPLATE,
     ]
 
 
@@ -236,6 +240,145 @@ _RUNBOOK_COLLECTION_TEMPLATE = DocumentTemplate(
 - 每个操作包含：目的、影响分析、前置条件、操作步骤、验证方法、回滚方案
 - 应急操作按优先级排序
 - 重要操作标注风险等级
+
+## 章节结构
+{section_structure}
+
+## 相关 Wiki 内容
+{wiki_content}
+
+## 输出格式
+直接输出 Markdown 格式的完整文档，从 `# {name}` 开始。""",
+    style={'toc': True, 'risk_labels': True},
+)
+
+# 安全合规文档
+_SECURITY_COMPLIANCE_TEMPLATE = DocumentTemplate(
+    template_id='security_compliance',
+    name='安全合规文档',
+    description='安全策略与合规要求文档，覆盖访问控制、审计日志、数据保护',
+    document_type='security_compliance',
+    target_audience='安全管理员/合规审计人员',
+    sections=[
+        TemplateSection('文档概述', 'text', True, '合规要求、适用范围'),
+        TemplateSection('安全策略', 'text', True, '访问控制、加密策略、网络隔离'),
+        TemplateSection('权限矩阵', 'table', True, '角色×资源权限矩阵'),
+        TemplateSection('审计要求', 'checklist', True, '审计日志记录与保留要求'),
+        TemplateSection('数据保护', 'text', True, '数据分类、加密、脱敏规则'),
+        TemplateSection('合规检查清单', 'checklist', True, '定期合规检查项'),
+        TemplateSection('附录', 'text', False, '法规引用、参考标准'),
+    ],
+    prompt_template="""你是一个信息安全合规专家。请根据以下 Wiki 知识库内容，生成一份面向{target_audience}的{name}。
+
+## 文档要求
+- 安全策略按领域组织（网络/应用/数据/运维）
+- 权限矩阵用表格展示（角色×资源）
+- 合规检查项用 checklist 格式
+- 引用具体法规/标准条款
+
+## 章节结构
+{section_structure}
+
+## 相关 Wiki 内容
+{wiki_content}
+
+## 输出格式
+直接输出 Markdown 格式的完整文档，从 `# {name}` 开始。""",
+    style={'toc': True, 'risk_labels': True},
+)
+
+# API 参考文档
+_API_REFERENCE_TEMPLATE = DocumentTemplate(
+    template_id='api_reference',
+    name='API 参考文档',
+    description='系统 API 接口参考，含请求/响应示例、参数说明、错误码',
+    document_type='api_reference',
+    target_audience='开发人员/集成工程师',
+    sections=[
+        TemplateSection('文档概述', 'text', True, 'API 用途、认证方式、版本'),
+        TemplateSection('接口总览', 'table', True, '接口列表、方法、路径、描述'),
+        TemplateSection('认证与授权', 'text', True, 'Token 获取、权限范围'),
+        TemplateSection('接口详情', 'list', True, '每个接口的请求/响应/参数/示例', max_items=30),
+        TemplateSection('错误码', 'table', True, '错误码、含义、处理方式'),
+        TemplateSection('变更日志', 'text', False, 'API 版本变更记录'),
+    ],
+    prompt_template="""你是一个 API 文档编写专家。请根据以下 Wiki 知识库内容，生成一份面向{target_audience}的{name}。
+
+## 文档要求
+- 每个接口包含：路径、方法、参数表、请求示例、响应示例、错误码
+- 参数表用 Markdown 表格（参数名/类型/必填/说明）
+- 代码示例用 ```json 或 ```bash 代码块
+- 错误码用表格汇总
+
+## 章节结构
+{section_structure}
+
+## 相关 Wiki 内容
+{wiki_content}
+
+## 输出格式
+直接输出 Markdown 格式的完整文档，从 `# {name}` 开始。""",
+    style={'toc': True, 'code_highlight': True},
+)
+
+# 变更管理文档
+_CHANGE_MANAGEMENT_TEMPLATE = DocumentTemplate(
+    template_id='change_management',
+    name='变更管理文档',
+    description='变更申请、评估、审批、实施、验证的标准流程文档',
+    document_type='change_management',
+    target_audience='运维工程师/变更经理',
+    sections=[
+        TemplateSection('文档概述', 'text', True, '变更目的、影响范围'),
+        TemplateSection('变更分类', 'table', True, '变更类型、风险等级、审批要求'),
+        TemplateSection('变更流程', 'text', True, '申请→评估→审批→实施→验证→关闭'),
+        TemplateSection('实施计划', 'list', True, '实施步骤、时间窗口、人员分工', max_items=20),
+        TemplateSection('回滚方案', 'text', True, '回滚触发条件、回滚步骤'),
+        TemplateSection('验证清单', 'checklist', True, '变更后验证项'),
+        TemplateSection('附录', 'text', False, '变更记录模板、联系人'),
+    ],
+    prompt_template="""你是一个变更管理专家。请根据以下 Wiki 知识库内容，生成一份面向{target_audience}的{name}。
+
+## 文档要求
+- 变更流程按阶段组织（申请/评估/审批/实施/验证/关闭）
+- 实施步骤含时间窗口和负责人
+- 回滚方案含触发条件和具体步骤
+- 风险等级标注（高/中/低）
+
+## 章节结构
+{section_structure}
+
+## 相关 Wiki 内容
+{wiki_content}
+
+## 输出格式
+直接输出 Markdown 格式的完整文档，从 `# {name}` 开始。""",
+    style={'toc': True, 'risk_labels': True},
+)
+
+# 值班手册
+_ONCALL_MANUAL_TEMPLATE = DocumentTemplate(
+    template_id='oncall_manual',
+    name='值班手册',
+    description='On-call 值班操作手册，覆盖告警响应、升级流程、交接规范',
+    document_type='oncall_manual',
+    target_audience='值班运维人员',
+    sections=[
+        TemplateSection('文档概述', 'text', True, '值班职责、覆盖范围'),
+        TemplateSection('值班职责', 'text', True, '监控响应、事件处置、升级判断'),
+        TemplateSection('告警响应流程', 'list', True, '告警分级、响应时效、处置步骤', max_items=20),
+        TemplateSection('升级矩阵', 'table', True, '事件级别×升级路径×通知方式'),
+        TemplateSection('常见告警处置', 'list', True, '高频告警的排查与处置', max_items=20),
+        TemplateSection('交接规范', 'checklist', True, '值班交接检查项'),
+        TemplateSection('附录', 'text', False, '联系人列表、工具链接'),
+    ],
+    prompt_template="""你是一个运维值班专家。请根据以下 Wiki 知识库内容，生成一份面向{target_audience}的{name}。
+
+## 文档要求
+- 告警按严重程度分级（P0/P1/P2/P3）
+- 响应时效明确（分钟级）
+- 升级矩阵用表格展示
+- 交接检查项用 checklist 格式
 
 ## 章节结构
 {section_structure}

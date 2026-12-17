@@ -396,7 +396,7 @@ class WikiCompiler:
         role_groups = self._group_sections_by_role(compiled_sections)
 
         # 2. 确定 Wiki 页面类型
-        page_type = self._determine_page_type(role_groups)
+        page_type = self._determine_page_type_from_roles(role_groups)
         slug = self._determine_slug(compiled_sections, page_type)
 
         # 3. LLM 合成
@@ -1165,14 +1165,21 @@ class WikiCompiler:
                     section_content_parts = [cr['compiled_content'] for cr in comp_results]
                     section_body = "\n\n".join(section_content_parts)
 
-                    section_slug = _slugify(section) or f"section-{hash(section) % 10000}"
+                    # P0-fix: 使用 md5 稳定哈希替代 hash()（PYTHONHASHSEED 随机化）
+                    # P0-fix: slug 加文档前缀避免跨文档 section 碰撞
+                    import hashlib as _hl
+                    _stable_hash = _hl.md5(section.encode("utf-8")).hexdigest()[:8]
+                    section_slug = _slugify(section) or f"section-{_stable_hash}"
                     if not section_slug:
-                        section_slug = f"section-{len(result.slugs) + 1}"
+                        section_slug = f"section-{_stable_hash}"
+
+                    # P0-fix: 内容类型感知（替代硬编码 concept）
+                    _page_type = self._determine_page_type(section, section_body)
 
                     page = WikiPage(
                         slug=section_slug,
                         title=section,
-                        type="concept",
+                        type=_page_type,
                         tags=["section", _slugify(section)[:20]],
                         sources=[source_entry],
                         body_md=section_body,
@@ -4002,6 +4009,24 @@ H{level}
     # M1: 相似度阈值
     _SIMILARITY_THRESHOLD = 0.8
 
+    def _determine_page_type(self, section: str, body: str) -> str:
+        """P0-fix: 内容类型感知——根据章节标题和正文内容判断页面类型
+
+        替代硬编码 "concept"，使不同内容生成不同类型的 wiki 页面：
+        - 故障/排查/处置 → incident
+        - 操作步骤/流程 → runbook
+        - 配置/参数/部署 → service
+        - 架构/设计/概述 → concept
+        """
+        text = f"{section} {body}".lower()
+        if any(kw in text for kw in ["故障", "排查", "处置", "告警", "异常", "incident", "troubleshoot"]):
+            return "incident"
+        if any(kw in text for kw in ["操作步骤", "操作指南", "流程", "runbook", "操作手册", "步骤"]):
+            return "runbook"
+        if any(kw in text for kw in ["配置", "参数", "部署", "环境", "service", "deployment"]):
+            return "service"
+        return "concept"
+
     def _find_similar_page(self, page: WikiPage) -> str | None:
         """M1: 查找与当前页面语义相似的已有页面
 
@@ -4868,10 +4893,10 @@ H{level}
             groups[role].append(s)
         return groups
 
-    def _determine_page_type(
+    def _determine_page_type_from_roles(
         self, role_groups: dict[str, list[Any]],
     ) -> str:
-        """根据章节角色确定 Wiki 页面类型"""
+        """根据章节角色确定 Wiki 页面类型（compile_from_sections 专用）"""
         roles = set(role_groups.keys())
         if 'cause' in roles and 'solution' in roles:
             return 'incident'

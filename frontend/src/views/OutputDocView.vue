@@ -20,14 +20,26 @@ const customTitle = ref('')
 const previewContent = ref('')
 const showPreview = ref(false)
 
-// ── 模板列表 ──
-const templateOptions = ref([
-  { label: '前台操作手册', value: 'operations_manual' },
-  { label: '故障排查指南', value: 'troubleshooting_guide' },
-  { label: '部署指南', value: 'deployment_guide' },
-  { label: '系统架构文档', value: 'architecture_doc' },
-  { label: '运维操作手册合集', value: 'runbook_collection' },
-])
+// ── 模板列表（动态从后端加载）──
+const templateOptions = ref<{ label: string; value: string }[]>([])
+
+async function loadTemplates() {
+  try {
+    const token = getAuthToken()
+    const resp = await fetch('/api/output/templates', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (resp.ok) {
+      const data = await resp.json()
+      templateOptions.value = (data.templates || []).map((t: any) => ({
+        label: t.name,
+        value: t.template_id,
+      }))
+    }
+  } catch {
+    // 后端不可达时静默
+  }
+}
 
 // ── 已生成文档列表 ──
 const docColumns = [
@@ -123,6 +135,7 @@ function viewDoc(docId: string) {
 
 onMounted(() => {
   loadGeneratedDocs()
+  loadTemplates()
 })
 </script>
 

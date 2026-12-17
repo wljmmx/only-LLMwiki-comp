@@ -243,15 +243,30 @@ class DocumentGenerator:
         wiki_content: str,
         title: str,
     ) -> str:
-        """LLM 生成文档"""
-        prompt = self.GENERATE_PROMPT.format(
-            template_name=template.name,
-            template_type=template.document_type,
-            target_audience=template.target_audience,
-            section_structure=section_structure,
-            wiki_content=wiki_content,
-            document_title=title,
-        )
+        """LLM 生成文档
+
+        优先使用 template.prompt_template（各模板专家人设），
+        回退到 GENERATE_PROMPT（通用模板）。
+        """
+        # 优先使用模板自带的 prompt_template（恢复专家人设）
+        if template.prompt_template:
+            prompt = template.prompt_template.format(
+                template_name=template.name,
+                target_audience=template.target_audience,
+                section_structure=section_structure,
+                wiki_content=wiki_content,
+                document_title=title,
+                name=template.name,
+            )
+        else:
+            prompt = self.GENERATE_PROMPT.format(
+                template_name=template.name,
+                template_type=template.document_type,
+                target_audience=template.target_audience,
+                section_structure=section_structure,
+                wiki_content=wiki_content,
+                document_title=title,
+            )
         try:
             response = await self._llm_call(prompt)
             return self._clean_response(response)
