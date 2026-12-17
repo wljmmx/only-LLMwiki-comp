@@ -1010,7 +1010,7 @@ class WikiCompiler:
                     })
 
             total_paragraphs = len(all_paragraphs)
-            structured_count = sum(1 for p in all_paragraphs if p.get('classification', {}).get('structured_content'))
+            structured_count = sum(1 for p in all_paragraphs if (p.get('classification') or {}).get('structured_content'))
             logger.info(
                 "wiki_compiler_paragraph_selection",
                 doc_id=doc_id,

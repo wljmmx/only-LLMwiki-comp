@@ -374,6 +374,39 @@ async def graph_visualize(entity_type: str | None = None, limit: int = 100) -> d
                     }
                 )
 
+            # P0-fix: 无关系时也返回孤立节点（避免 visualize 返回空）
+            if not node_map:
+                try:
+                    if entity_type:
+                        fallback_result = session.run(
+                            """
+                            MATCH (n:Entity {entity_type: $type})
+                            RETURN n.name AS name, n.entity_type AS entity_type
+                            LIMIT $limit
+                            """,
+                            type=entity_type,
+                            limit=limit,
+                        )
+                    else:
+                        fallback_result = session.run(
+                            """
+                            MATCH (n:Entity)
+                            RETURN n.name AS name, n.entity_type AS entity_type
+                            LIMIT $limit
+                            """,
+                            limit=limit,
+                        )
+                    for rec in fallback_result:
+                        name = rec["name"]
+                        etype = rec["entity_type"]
+                        node_map[name] = {
+                            "id": name,
+                            "type": etype,
+                            "group": _entity_group(etype),
+                        }
+                except Exception:
+                    pass
+
             return {
                 "nodes": list(node_map.values()),
                 "links": links,
