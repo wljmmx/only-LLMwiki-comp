@@ -2,7 +2,7 @@ import { apiRaw, getApiBaseUrl } from './index'
 
 // ────────── Export（F12 导出中心） ──────────
 
-export type ExportFormat = 'markdown' | 'html' | 'text' | 'pdf'
+export type ExportFormat = 'markdown' | 'html' | 'text' | 'pdf' | 'docx'
 
 export interface ExportPayload {
   title: string
@@ -46,6 +46,13 @@ export const exportFormatOptions: ExportFormatOption[] = [
     mime: 'application/pdf',
     ext: 'pdf',
     desc: '需服务端安装 wkhtmltopdf',
+  },
+  {
+    label: 'Word (.docx)',
+    value: 'docx',
+    mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ext: 'docx',
+    desc: '标准 Word 文档，保留章节层次结构',
   },
 ]
 

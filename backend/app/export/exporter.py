@@ -76,6 +76,166 @@ class Exporter:
         text = re.sub(r"^[-*]\s+", "  - ", text, flags=re.MULTILINE)
         return f"{title}\n{'=' * len(title)}\n\n{text}".encode("utf-8")
 
+    def to_docx(self, title: str, content: str) -> bytes:
+        """导出为 Word 文档（.docx），保留章节层次结构
+
+        将 Markdown 内容按标题层级映射为 Word 内置样式：
+        - # → Heading 1（文档主标题）
+        - ## → Heading 2（章节）
+        - ### → Heading 3（小节）
+        - 列表 → List Bullet / List Number
+        - 代码块 → 等宽字体段落
+        - 表格 → Word 表格
+        - 引用 → 缩进斜体段落
+        """
+        import io
+
+        from docx import Document
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.shared import Inches, Pt, RGBColor
+
+        doc = Document()
+
+        # 全局字体设置
+        style = doc.styles["Normal"]
+        style.font.name = "Calibri"
+        style.font.size = Pt(11)
+
+        # 文档主标题
+        h = doc.add_heading(title, level=0)
+        h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        lines = content.split("\n")
+        in_code_block = False
+        code_lines: list[str] = []
+        table_rows: list[list[str]] = []
+        in_table = False
+
+        def flush_table():
+            nonlocal table_rows, in_table
+            if not table_rows:
+                in_table = False
+                return
+            ncols = max(len(r) for r in table_rows)
+            table = doc.add_table(rows=len(table_rows), cols=ncols)
+            table.style = "Light Grid Accent 1"
+            for i, row in enumerate(table_rows):
+                for j in range(ncols):
+                    cell_text = row[j] if j < len(row) else ""
+                    cell = table.rows[i].cells[j]
+                    cell.text = cell_text
+                    if i == 0:
+                        for p in cell.paragraphs:
+                            for run in p.runs:
+                                run.bold = True
+            table_rows = []
+            in_table = False
+
+        def flush_code():
+            nonlocal code_lines, in_code_block
+            if not code_lines:
+                in_code_block = False
+                return
+            p = doc.add_paragraph()
+            run = p.add_run("\n".join(code_lines))
+            run.font.name = "Consolas"
+            run.font.size = Pt(9)
+            run.font.color.rgb = RGBColor(0x33, 0x33, 0x33)
+            p.paragraph_format.left_indent = Inches(0.3)
+            code_lines = []
+            in_code_block = False
+
+        for line in lines:
+            stripped = line.strip()
+
+            # 代码块
+            if stripped.startswith("```"):
+                if in_code_block:
+                    flush_code()
+                else:
+                    if in_table:
+                        flush_table()
+                    in_code_block = True
+                continue
+            if in_code_block:
+                code_lines.append(line)
+                continue
+
+            # 表格
+            if stripped.startswith("|") and stripped.endswith("|"):
+                if not in_table:
+                    in_table = True
+                    table_rows = []
+                # 跳过分隔行 |---|---|
+                if re.match(r"^\|[\s:\-]+\|", stripped):
+                    continue
+                cells = [c.strip() for c in stripped.strip("|").split("|")]
+                table_rows.append(cells)
+                continue
+            elif in_table:
+                flush_table()
+
+            # 标题（章节层次映射）
+            if line.startswith("### "):
+                doc.add_heading(line[4:].strip(), level=3)
+                continue
+            if line.startswith("## "):
+                doc.add_heading(line[3:].strip(), level=2)
+                continue
+            if line.startswith("# "):
+                doc.add_heading(line[2:].strip(), level=1)
+                continue
+
+            # 引用
+            if line.startswith("> "):
+                text = line[2:].strip()
+                p = doc.add_paragraph()
+                run = p.add_run(text)
+                run.italic = True
+                run.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
+                p.paragraph_format.left_indent = Inches(0.4)
+                continue
+
+            # 无序列表
+            if re.match(r"^[-*]\s", line):
+                text = re.sub(r"^[-*]\s", "", line).strip()
+                text = self._strip_inline_md(text)
+                doc.add_paragraph(text, style="List Bullet")
+                continue
+
+            # 有序列表
+            m = re.match(r"^(\d+)\.\s+(.+)", line)
+            if m:
+                text = self._strip_inline_md(m.group(2).strip())
+                doc.add_paragraph(text, style="List Number")
+                continue
+
+            # 空行
+            if not stripped:
+                continue
+
+            # 普通段落
+            text = self._strip_inline_md(stripped)
+            if text:
+                doc.add_paragraph(text)
+
+        if in_table:
+            flush_table()
+        if in_code_block:
+            flush_code()
+
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def _strip_inline_md(text: str) -> str:
+        """去除行内 Markdown 标记（粗体/代码/链接）"""
+        text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+        text = re.sub(r"`(.+?)`", r"\1", text)
+        text = re.sub(r"\[(.+?)\]\(.+?\)", r"\1", text)
+        return text
+
     def export(
         self,
         title: str,
@@ -95,6 +255,8 @@ class Exporter:
             return self.to_text(title, content), "text/plain", ".txt"
         elif fmt == "pdf":
             return self._to_pdf(title, content), "application/pdf", ".pdf"
+        elif fmt == "docx" or fmt == "word":
+            return self.to_docx(title, content), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"
         else:
             raise ValueError(f"不支持的导出格式: {fmt}")
 

@@ -222,7 +222,7 @@ onMounted(() => {
   <div class="export-view">
     <PageHeader
       title="导出中心"
-      description="将 Markdown 内容导出为 Markdown / HTML / 纯文本 / PDF（PDF 需服务端安装 wkhtmltopdf）"
+      description="将 Markdown 内容导出为 Markdown / HTML / 纯文本 / PDF / Word（Word 保留章节层次结构；PDF 需服务端安装 wkhtmltopdf）"
     />
 
     <n-alert v-if="!isAuthenticated" type="info" style="margin-bottom: 16px">

@@ -1,7 +1,7 @@
 """导出 API（P1-4）。
 
 端点：
-- POST /export  导出文档（markdown | html | text | pdf）
+- POST /export  导出文档（markdown | html | text | pdf | docx）
 """
 
 from __future__ import annotations
