@@ -4252,12 +4252,19 @@ H{level}
                         similar_slug=similar_slug,
                     )
                     # 合并到相似页面（使用 similarity_slug）
+                    # P0-fix: 保留已有页面的 sources（文档关联不丢失）
+                    _existing_sources = similar_existing.get("sources", []) if isinstance(similar_existing, dict) else []
+                    _merged_sources = list(page.sources)
+                    _existing_doc_ids = {s.get("doc_id") for s in _existing_sources if isinstance(s, dict)}
+                    for s in _existing_sources:
+                        if isinstance(s, dict) and s.get("doc_id") not in _existing_doc_ids:
+                            _merged_sources.append(s)
                     merged_page = WikiPage(
                         slug=similar_slug,
                         title=page.title,
                         type=page.type,
                         tags=list(set(page.tags + (similar_existing.get("tags", [])))),
-                        sources=page.sources,
+                        sources=_merged_sources,
                         body_md=page.body_md,
                         review_status=page.review_status,
                         source_doc_id=page.source_doc_id,
@@ -4772,11 +4779,23 @@ H{level}
 
     @staticmethod
     def _change_summary(page: WikiPage, outcome: str) -> str:
+        """记录修订摘要，包含全部文档关联
+
+        P0-fix: 记录页面关联的所有文档 ID（而非仅当前编译文档），
+        确保修订历史完整保留文档关联关系。
+        """
+        source_doc_ids: list[str] = []
+        for s in page.sources:
+            if isinstance(s, dict) and s.get("doc_id"):
+                source_doc_ids.append(s["doc_id"])
+        if not source_doc_ids:
+            source_doc_ids = [page.source_doc_id] if page.source_doc_id else []
+        ids_str = ", ".join(source_doc_ids) or "无"
         if outcome == "created":
-            return f"新建 wiki 页面（来源 {page.source_doc_id}）"
+            return f"新建 wiki 页面（来源: {ids_str}）"
         if page.stale_items:
-            return f"增量合并并标注 {len(page.stale_items)} 项 stale（来源 {page.source_doc_id}）"
-        return f"增量合并（来源 {page.source_doc_id}）"
+            return f"增量合并并标注 {len(page.stale_items)} 项 stale（来源: {ids_str}）"
+        return f"增量合并（来源: {ids_str}）"
 
     # ── S12-2 反向回链 ──
 
