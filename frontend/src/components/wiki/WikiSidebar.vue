@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { NInput, NTree, NCard, NSkeleton, NEmpty, NButton, NSpace, NSelect } from 'naive-ui'
+import { NInput, NTree, NCard, NSkeleton, NEmpty, NButton, NSpace, NSelect, NTag } from 'naive-ui'
 import type { TreeOption, SelectOption } from 'naive-ui'
-import type { WikiPage } from '@/types/api'
+import type { WikiPage, TopicGroup } from '@/types/api'
 
 const props = defineProps<{
   pages: WikiPage[]
+  topicGroups: TopicGroup[]  // P0-fix: 主题树
   treeLoading: boolean
   selectedKey: string | null
   treeSearchText: string
@@ -25,12 +26,12 @@ const typeLabelMap: Record<string, string> = {
   host: '主机',
 }
 
-// P0: 排序选项
-const sortBy = ref<'type' | 'date'>('type')
+// P0-fix: 视图切换——主题树（体系化）/ 类型分组
+const viewMode = ref<'topic' | 'type'>('topic')
 
-const sortOptions: SelectOption[] = [
+const viewOptions: SelectOption[] = [
+  { label: '主题树（体系化）', value: 'topic' },
   { label: '按类型分组', value: 'type' },
-  { label: '按更新时间', value: 'date' },
 ]
 
 // P0: 展开/折叠控制
@@ -38,11 +39,7 @@ const expandedKeys = ref<string[]>([])
 const allExpanded = ref(true)
 
 // P0: 初始化展开所有
-function initExpandAll() {
-  const keys: string[] = []
-  Object.keys(typeLabelMap).forEach((type) => {
-    keys.push(`type-${type}`)
-  })
+function initExpandAll(keys: string[]) {
   expandedKeys.value = keys
   allExpanded.value = true
 }
@@ -52,76 +49,105 @@ function toggleExpandAll() {
     expandedKeys.value = []
     allExpanded.value = false
   } else {
-    initExpandAll()
+    initExpandAll(currentTreeData.value.map((n) => n.key as string))
   }
 }
 
-const treeData = computed<TreeOption[]>(() => {
+// P0-fix: 主题树数据
+const topicTreeData = computed<TreeOption[]>(() => {
   const filter = props.treeSearchText.trim().toLowerCase()
-
-  // P0: 排序逻辑
-  const sorted = [...props.pages]
-  if (sortBy.value === 'date') {
-    sorted.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-  }
-
-  if (sortBy.value === 'type') {
-    // 按类型分组
-    const grouped: Record<string, WikiPage[]> = {}
-    sorted.forEach((page) => {
-      if (!grouped[page.type]) {
-        grouped[page.type] = []
-      }
-      grouped[page.type].push(page)
-    })
-
-    return Object.keys(grouped)
-      .map((type) => {
-        const children = grouped[type]
-          .filter((page) => {
-            if (!filter) return true
-            return (
-              page.title.toLowerCase().includes(filter) ||
-              page.slug.toLowerCase().includes(filter) ||
-              (page.tags || []).some((t) => t.toLowerCase().includes(filter))
-            )
-          })
-          .map((page) => ({
-            key: page.slug,
-            label: page.title,
-            isLeaf: true,
-          }))
-
-        if (children.length === 0) return null
-
-        return {
-          key: `type-${type}`,
-          label: `${typeLabelMap[type] || type} (${children.length})`,
-          isLeaf: false,
-          children,
-        }
+  const result: TreeOption[] = []
+  for (const group of props.topicGroups) {
+    const children = group.pages
+      .filter((page) => {
+        if (!filter) return true
+        return (
+          page.title.toLowerCase().includes(filter) ||
+          page.slug.toLowerCase().includes(filter) ||
+          (page.tags || []).some((t) => t.toLowerCase().includes(filter))
+        )
       })
-      .filter(Boolean) as TreeOption[]
-  }
+      .map((page) => ({
+          key: page.slug,
+          label: page.title,
+          typeLabel: typeLabelMap[page.type] || page.type,
+          isLeaf: true,
+        }))
 
-  // 按日期排序（扁平列表）
-  const filtered = sorted.filter((page) => {
-    if (!filter) return true
-    return (
-      page.title.toLowerCase().includes(filter) ||
-      page.slug.toLowerCase().includes(filter) ||
-      (page.tags || []).some((t) => t.toLowerCase().includes(filter))
-    )
+    if (children.length === 0) continue
+
+    result.push({
+      key: `topic-${group.name}`,
+      label: `${group.name} (${group.count})`,
+      isLeaf: false,
+      children,
+    })
+  }
+  return result
+})
+
+// 类型分组数据（保留作为备选视图）
+const typeTreeData = computed<TreeOption[]>(() => {
+  const filter = props.treeSearchText.trim().toLowerCase()
+  const grouped: Record<string, WikiPage[]> = {}
+  props.pages.forEach((page) => {
+    if (!grouped[page.type]) grouped[page.type] = []
+    grouped[page.type].push(page)
   })
 
-  if (filtered.length === 0) return []
+  return Object.keys(grouped)
+    .map((type) => {
+      const children = grouped[type]
+        .filter((page) => {
+          if (!filter) return true
+          return (
+            page.title.toLowerCase().includes(filter) ||
+            page.slug.toLowerCase().includes(filter) ||
+            (page.tags || []).some((t) => t.toLowerCase().includes(filter))
+          )
+        })
+        .map((page) => ({
+          key: page.slug,
+          label: page.title,
+          isLeaf: true,
+        }))
 
-  return filtered.map((page) => ({
-    key: page.slug,
-    label: page.title,
-    isLeaf: true,
-  }))
+      if (children.length === 0) return null
+
+      return {
+        key: `type-${type}`,
+        label: `${typeLabelMap[type] || type} (${children.length})`,
+        isLeaf: false,
+        children,
+      }
+    })
+    .filter(Boolean) as TreeOption[]
 })
+
+const currentTreeData = computed<TreeOption[]>(() =>
+  viewMode.value === 'topic' ? topicTreeData.value : typeTreeData.value,
+)
+
+// 初始化展开
+function initExpanded() {
+  const keys: string[] = []
+  if (viewMode.value === 'topic') {
+    props.topicGroups.forEach((g) => keys.push(`topic-${g.name}`))
+  } else {
+    Object.keys(typeLabelMap).forEach((type) => keys.push(`type-${type}`))
+  }
+  expandedKeys.value = keys
+  allExpanded.value = true
+}
+
+function handleViewModeChange(val: string) {
+  viewMode.value = val as 'topic' | 'type'
+  initExpanded()
+}
+
+initExpanded()
+
+const treeData = computed<TreeOption[]>(() => currentTreeData.value)
 
 // P0: 页面总数
 const totalPages = computed(() => props.pages.length)
@@ -137,7 +163,8 @@ const typeCounts = computed(() => {
 
 function handleSelect(keys: string[]) {
   const key = keys[0] as string
-  if (key && !key.startsWith('type-')) {
+  // P0-fix: 跳过主题组/类型组节点（topic-xxx / type-xxx），仅加载页面
+  if (key && !key.startsWith('topic-') && !key.startsWith('type-')) {
     emit('select', key)
   }
 }
@@ -174,13 +201,13 @@ initExpandAll()
       </div>
     </div>
 
-    <!-- P0: 排序选择器 -->
+    <!-- P0-fix: 视图切换（主题树 / 类型分组） -->
     <NSelect
-      v-model:value="sortBy"
-      :options="sortOptions"
+      :value="viewMode"
+      :options="viewOptions"
       size="small"
       class="tree-sort"
-      placeholder="排序方式"
+      @update:value="handleViewModeChange"
     />
 
     <NInput
@@ -199,8 +226,7 @@ initExpandAll()
       v-else
       :data="treeData"
       :selected-keys="selectedKey ? [selectedKey] : []"
-      :expanded-keys="sortBy === 'type' ? expandedKeys : undefined"
-      :default-expand-all="sortBy !== 'type'"
+      :expanded-keys="expandedKeys"
       block-line
       class="wiki-tree"
       @update:selected-keys="handleSelect"

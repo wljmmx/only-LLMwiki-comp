@@ -623,6 +623,80 @@ async def llm_wiki_pages(limit: int = 200) -> dict:
     }
 
 
+# P0-fix: 主题关键词——用于 wiki 页面的主题聚类
+# 匹配页面标题中的系统/领域名称，将相关页面归为一组
+_TOPIC_PATTERNS: list[tuple[str, list[str]]] = [
+    ("合作伙伴结算子系统", ["合作伙伴结算", "结算子系统"]),
+    ("CRM 系统", ["CRM", "crm"]),
+    ("公众客户修理费", ["公众客户修理", "修理费", "publicCustomerRepair"]),
+    ("MySQL 主从同步", ["mysql", "MySQL", "主从同步", "主从"]),
+    ("KPI 指标管理", ["KPI", "kpi"]),
+    ("装维结算", ["装维", "结算规则", "结算范围"]),
+    ("台账模板", ["台账模板", "台账"]),
+    ("ACC 权限", ["ACC", "acc", "权限申请"]),
+    ("ITSM 需求", ["ITSM", "itsm", "需求"]),
+    ("OA 工作账号", ["OA", "oa", "工作账号"]),
+    ("API 规范", ["API", "api", "OpenAPI", "openapi", "RESTful"]),
+    ("系统接口", ["接口编号", "接口清单", "系统接口"]),
+]
+
+# 组内逻辑角色排序（服务 → 概念 → 操作 → 故障 → 实体）
+_ROLE_ORDER = {"service": 0, "concept": 1, "runbook": 2, "incident": 3, "entity": 4, "host": 5}
+
+
+@router.get("/llm-wiki/topic-tree", dependencies=[Depends(verify_token)])
+async def llm_wiki_topic_tree() -> dict:
+    """按主题聚类的 wiki 树（P0-fix: 体系化组织）
+
+    将相关页面按系统/领域归为一组，组内按逻辑角色排列：
+    服务 → 概念 → 操作流程 → 故障 → 实体
+
+    未匹配任何主题的页面归入"其他"组。
+    """
+    pages = list_wiki_pages(limit=500)
+    # 排除 index 页面
+    content_pages = [p for p in pages if p.get("type", "") != "index-shard"]
+
+    # 主题聚类
+    topics: dict[str, list[dict]] = {}
+    assigned: set[str] = set()
+
+    for topic_name, keywords in _TOPIC_PATTERNS:
+        matched: list[dict] = []
+        for p in content_pages:
+            slug = p.get("slug", "")
+            if slug in assigned:
+                continue
+            title = p.get("title", "") or ""
+            # 标题或 slug 命中主题关键词
+            if any(kw.lower() in title.lower() or kw.lower() in slug.lower() for kw in keywords):
+                matched.append(p)
+        if matched:
+            # 组内按逻辑角色排序
+            matched.sort(key=lambda p: _ROLE_ORDER.get(p.get("type", ""), 99))
+            topics[topic_name] = matched
+            assigned.update(p.get("slug", "") for p in matched)
+
+    # 未匹配的页面归入"其他"
+    others = [p for p in content_pages if p.get("slug", "") not in assigned]
+    others.sort(key=lambda p: (_ROLE_ORDER.get(p.get("type", ""), 99), p.get("title", "")))
+    if others:
+        topics["其他"] = others
+
+    return {
+        "count": len(content_pages),
+        "topic_count": len(topics),
+        "topics": [
+            {
+                "name": name,
+                "count": len(pages_in_topic),
+                "pages": pages_in_topic,
+            }
+            for name, pages_in_topic in topics.items()
+        ],
+    }
+
+
 @router.get("/llm-wiki/page/{slug}", dependencies=[Depends(verify_token)])
 async def llm_wiki_page_get(slug: str) -> dict:
     """获取单个 wiki 页面（含 frontmatter + backlinks + outlinks）"""

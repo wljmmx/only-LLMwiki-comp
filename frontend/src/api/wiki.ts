@@ -17,6 +17,19 @@ export function listWikiPages() {
   return api.get<unknown, { pages: WikiPage[]; total: number }>('/llm-wiki/pages')
 }
 
+// P0-fix: 按主题聚类的 wiki 树（体系化组织）
+export interface TopicGroup {
+  name: string
+  count: number
+  pages: WikiPage[]
+}
+
+export function getWikiTopicTree() {
+  return api.get<unknown, { count: number; topic_count: number; topics: TopicGroup[] }>(
+    '/llm-wiki/topic-tree',
+  )
+}
+
 export function getWikiPage(slug: string) {
   return api.get<unknown, WikiPage>(`/llm-wiki/page/${encodeURIComponent(slug)}`)
 }

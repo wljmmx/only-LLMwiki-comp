@@ -110,6 +110,13 @@ export interface WikiPage {
   outlinks?: { target: string; display: string; count: number }[]
 }
 
+// P0-fix: 主题树分组（体系化 wiki 组织）
+export interface TopicGroup {
+  name: string
+  count: number
+  pages: WikiPage[]
+}
+
 // S16-2：PUT /llm-wiki/page/{slug} 请求体
 export interface WikiPageUpdatePayload {
   content: string

@@ -3,7 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { NSplit, NButton, NIcon, NResult, NBreadcrumb, NBreadcrumbItem, NDrawer, NDrawerContent, NModal, useMessage } from 'naive-ui'
 import { MenuOutline, HomeOutline, ChevronForwardOutline, RefreshOutline } from '@vicons/ionicons5'
-import { listWikiPages, getWikiPage, getWikiBacklinks, deleteWikiPage, getWikiHeadingTree, type HeadingTreeResult } from '@/api/wiki'
+import { listWikiPages, getWikiPage, getWikiBacklinks, deleteWikiPage, getWikiHeadingTree, getWikiTopicTree, type TopicGroup } from '@/api/wiki'
 import { renderWikiMarkdown } from '@/utils/wikiRender'
 import { parseFrontmatter } from '@/utils/frontmatter'
 import { getTypeLabel } from '@/utils/format'
@@ -21,6 +21,7 @@ const treeLoading = ref(true)
 const contentLoading = ref(false)
 const backlinksLoading = ref(false)
 const pages = ref<WikiPage[]>([])
+const topicGroups = ref<TopicGroup[]>([])  // P0-fix: 主题树
 const currentPage = ref<WikiPage | null>(null)
 const backlinks = ref<BacklinkItem[]>([])
 const selectedKey = ref<string | null>(null)
@@ -140,8 +141,13 @@ const breadcrumbItems = computed(() => {
 async function loadPages() {
   treeLoading.value = true
   try {
-    const res = await listWikiPages()
+    // P0-fix: 同时拉取类型列表（用于搜索过滤）+ 主题树（体系化展示）
+    const [res, topicRes] = await Promise.all([
+      listWikiPages(),
+      getWikiTopicTree(),
+    ])
     pages.value = res.pages
+    topicGroups.value = topicRes.topics
     if (pages.value.length > 0 && !selectedKey.value) {
       // P1-12a: 优先选中 ?slug= query 指定的页面（支持外部跳转），否则首个
       const querySlug = typeof route.query.slug === 'string' ? route.query.slug : null
@@ -287,6 +293,7 @@ onMounted(() => {
       <div v-show="sidebarVisible" class="wiki-sidebar-desktop">
         <WikiSidebar
           :pages="pages"
+          :topic-groups="topicGroups"
           :tree-loading="treeLoading"
           :selected-key="selectedKey"
           :tree-search-text="treeSearchText"
@@ -391,6 +398,7 @@ onMounted(() => {
       <NDrawerContent title="Wiki 页面" :closable="true">
         <WikiSidebar
           :pages="pages"
+          :topic-groups="topicGroups"
           :tree-loading="treeLoading"
           :selected-key="selectedKey"
           :tree-search-text="treeSearchText"
