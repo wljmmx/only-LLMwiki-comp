@@ -36,27 +36,48 @@ class ConnectionPool:
             return cls._instances[db_path]
 
     def get_connection(self) -> sqlite3.Connection:
-        """获取当前线程的数据库连接（复用）"""
-        if not hasattr(self._local, 'conn') or self._local.conn is None:
-            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(self._db_path)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=5000")
-            if self._init_schema:
-                self._init_schema(conn)
+        """获取当前线程的数据库连接（复用）
+
+        P0-fix: 检测已关闭的连接（被外部 conn.close() 误关）并自动重建，
+        避免 "Cannot operate on a closed database" 500 错误。
+        """
+        conn = getattr(self._local, 'conn', None)
+        if conn is None:
+            conn = self._create_connection()
             self._local.conn = conn
-        return self._local.conn
+            return conn
+        # 连接已被外部关闭 → 重建
+        try:
+            conn.execute("SELECT 1")
+        except (sqlite3.ProgrammingError, sqlite3.InterfaceError, ValueError):
+            conn = self._create_connection()
+            self._local.conn = conn
+        return conn
+
+    def _create_connection(self) -> sqlite3.Connection:
+        """创建并初始化新连接"""
+        Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self._db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        if self._init_schema:
+            self._init_schema(conn)
+        return conn
 
     def close_all(self) -> None:
-        """关闭所有线程的连接"""
-        if hasattr(self._local, 'conn') and self._local.conn:
-            self._local.conn.close()
+        """关闭当前线程的连接"""
+        conn = getattr(self._local, 'conn', None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
             self._local.conn = None
 
     @classmethod
     def close_all_pools(cls) -> None:
-        """关闭所有连接池"""
+        """关闭所有连接池（应用停机时调用）"""
         with cls._lock:
             for pool in cls._instances.values():
                 pool.close_all()

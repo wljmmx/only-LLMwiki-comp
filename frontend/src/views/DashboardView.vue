@@ -64,10 +64,11 @@ interface DashboardData {
 
 const { data: dashboardData, loading, error, execute: fetchData } = useAsyncData<DashboardData>(
   async () => {
+    // P0-fix: graph/stats 失败不阻塞仪表盘其余数据（Neo4j 不可用时降级展示）
     const [docStatsRes, graphStatsRes, reviewStatsRes, searchStatsRes, docListRes, reviewQueueRes] =
       await Promise.all([
         getDocumentStats(),
-        api.get<unknown, GraphStats>('/graph/stats'),
+        api.get<unknown, GraphStats>('/graph/stats').catch(() => ({ total_entities: 0, total_relations: 0, by_type: [] } as GraphStats)),
         getReviewStats(),
         getSearchStats(),
         listDocuments({ limit: 5 }),
