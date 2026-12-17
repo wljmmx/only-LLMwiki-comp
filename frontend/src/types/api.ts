@@ -79,6 +79,22 @@ export interface SearchResponse {
   suggestions?: SearchSuggestions | null
 }
 
+// 智能问答式搜索响应（P0-fix: wiki 检索 → LLM 总结输出）
+export interface AskSource {
+  slug: string
+  title: string
+  type: string
+  score: number
+}
+
+export interface AskResponse {
+  question: string
+  answer: string
+  cited_slugs: string[]
+  sources: AskSource[]
+  source_count: number
+}
+
 export interface WikiPage {
   slug: string
   title: string

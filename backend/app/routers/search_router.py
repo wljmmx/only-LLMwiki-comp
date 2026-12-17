@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import require_role, verify_token
@@ -15,6 +16,8 @@ from app.core.llm import embed_query, embed_texts
 from app.parsers import get_parser
 from app.search import get_search_engine
 from app.storage import get_document_store
+
+logger = structlog.get_logger()
 
 router = APIRouter()
 
@@ -153,6 +156,56 @@ async def search_stats() -> dict:
     """搜索索引统计"""
     engine = get_search_engine()
     return engine.get_stats()
+
+
+@router.post("/search/ask", dependencies=[Depends(verify_token)])
+async def search_ask(payload: dict) -> dict:
+    """智能问答式搜索（P0-fix: 检索 wiki → LLM 总结输出格式化答案）
+
+    与 /search（原始检索）不同，本端点：
+    1. 召回相关 wiki 页面（关键词+语义）
+    2. 加载页面全文作为上下文
+    3. LLM 基于 wiki 格式化内容生成总结答案（引用 [[slug]]）
+    4. 返回：{ answer, cited_slugs, sources }
+
+    适用于用户输入自然语言问题，期望得到基于知识库的总结性回答，
+    而非简单的关键词匹配片段。
+    """
+    from app.knowledge.wiki_query import get_wiki_qa_engine
+
+    question = (payload.get("question") or "").strip()
+    if not question:
+        raise HTTPException(400, "question 不能为空")
+
+    try:
+        engine = get_wiki_qa_engine()
+        result = await engine.answer(
+            question,
+            recall_limit=8,
+            writeback=False,  # 问答模式不回写
+        )
+    except Exception as e:
+        logger.error("search_ask_failed", error=str(e))
+        raise HTTPException(500, f"智能搜索失败: {e}")
+
+    # 构建来源列表（供前端展示引用）
+    sources = [
+        {
+            "slug": p.slug,
+            "title": p.title,
+            "type": p.type,
+            "score": p.score,
+        }
+        for p in result.recalled_pages
+    ]
+
+    return {
+        "question": question,
+        "answer": result.answer,
+        "cited_slugs": result.cited_slugs,
+        "sources": sources,
+        "source_count": len(sources),
+    }
 
 
 @router.post("/search/reindex/{doc_id}", dependencies=[Depends(require_role("admin"))])

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { searchKnowledge } from '@/api/search'
-import type { SearchResponse, SearchResult, SearchSuggestions } from '@/types/api'
+import { searchKnowledge, askSearch } from '@/api/search'
+import type { SearchResponse, SearchResult, SearchSuggestions, AskResponse } from '@/types/api'
 import SearchBar from '@/components/search/SearchBar.vue'
 import SearchResults from '@/components/search/SearchResults.vue'
+import AppIcon from '@/components/common/AppIcon.vue'
 
 const router = useRouter()
 const query = ref('')
@@ -14,11 +15,18 @@ const results = ref<SearchResult[]>([])
 const total = ref(0)
 const suggestions = ref<SearchSuggestions | null>(null)
 
-function handleSearch() {
+// P0-fix: 智能问答式搜索状态
+const askLoading = ref(false)
+const askResult = ref<AskResponse | null>(null)
+const askError = ref('')
+
+async function handleSearch() {
   if (!query.value.trim()) return
   loading.value = true
   searched.value = true
   suggestions.value = null
+  askResult.value = null
+  askError.value = ''
   searchKnowledge(query.value.trim())
     .then((res: SearchResponse) => {
       results.value = res.results
@@ -32,6 +40,19 @@ function handleSearch() {
     })
     .finally(() => {
       loading.value = false
+    })
+  // P0-fix: 同时发起智能问答（LLM 基于 wiki 总结输出）
+  askLoading.value = true
+  askSearch(query.value.trim())
+    .then((res: AskResponse) => {
+      askResult.value = res
+    })
+    .catch((e: any) => {
+      askError.value = e?.response?.data?.detail || e?.message || '智能问答失败'
+      askResult.value = null
+    })
+    .finally(() => {
+      askLoading.value = false
     })
 }
 
@@ -56,6 +77,11 @@ function handleResultClick(item: SearchResult): void {
   }
   router.push('/documents')
 }
+
+// 来源引用点击 → 跳转 wiki 页面
+function handleSourceClick(slug: string) {
+  router.push({ path: '/wiki', query: { slug } })
+}
 </script>
 
 <template>
@@ -65,6 +91,41 @@ function handleResultClick(item: SearchResult): void {
       :loading="loading"
       @search="handleSearch"
     />
+
+    <!-- P0-fix: 智能问答区（LLM 基于 wiki 格式化内容总结输出） -->
+    <div v-if="searched" class="ask-section">
+      <div v-if="askLoading" class="ask-loading">
+        <n-spin size="medium" />
+        <span class="ask-loading-text">正在基于知识库生成总结答案…</span>
+      </div>
+
+      <div v-else-if="askResult" class="ask-answer">
+        <div class="ask-header">
+          <AppIcon name="wiki-query" :size="18" />
+          <span class="ask-title">智能答案</span>
+        </div>
+        <div class="ask-body" v-html="askResult.answer"></div>
+        <div v-if="askResult.sources.length" class="ask-sources">
+          <div class="sources-label">来源引用（{{ askResult.source_count }}）</div>
+          <div class="sources-list">
+            <n-tag
+              v-for="src in askResult.sources"
+              :key="src.slug"
+              size="small"
+              :bordered="false"
+              class="source-tag"
+              @click="handleSourceClick(src.slug)"
+            >
+              {{ src.title }}
+            </n-tag>
+          </div>
+        </div>
+      </div>
+
+      <n-alert v-else-if="askError" type="warning" :title="askError" :bordered="false" />
+    </div>
+
+    <!-- 原始检索结果 -->
     <SearchResults
       :loading="loading"
       :searched="searched"
@@ -83,5 +144,101 @@ function handleResultClick(item: SearchResult): void {
 .search-view {
   max-width: 900px;
   margin: 0 auto;
+}
+
+/* 智能问答区 */
+.ask-section {
+  margin-bottom: 20px;
+}
+
+.ask-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--n-color, #fff);
+  border: 1px solid var(--n-border-color, #e5e7eb);
+  border-radius: 8px;
+}
+
+.ask-loading-text {
+  color: var(--n-text-color-2, #6b7280);
+  font-size: 14px;
+}
+
+.ask-answer {
+  background: var(--n-color, #fff);
+  border: 1px solid var(--n-border-color, #e5e7eb);
+  border-left: 4px solid var(--n-primary-color, #2080f0);
+  border-radius: 8px;
+  padding: 20px;
+}
+
+.ask-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ask-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--n-text-color-1, #1f2937);
+}
+
+.ask-body {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--n-text-color-1, #1f2937);
+  white-space: pre-wrap;
+}
+
+.ask-body :deep(h1),
+.ask-body :deep(h2),
+.ask-body :deep(h3) {
+  margin: 12px 0 8px;
+  font-weight: 600;
+}
+
+.ask-body :deep(ul),
+.ask-body :deep(ol) {
+  padding-left: 20px;
+  margin: 8px 0;
+}
+
+.ask-body :deep(code) {
+  background: var(--n-color-hover, #f3f4f6);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: 'Consolas', monospace;
+  font-size: 13px;
+}
+
+.ask-sources {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--n-divider-color, #e5e7eb);
+}
+
+.sources-label {
+  font-size: 12px;
+  color: var(--n-text-color-3, #9ca3af);
+  margin-bottom: 8px;
+}
+
+.sources-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.source-tag {
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.source-tag:hover {
+  opacity: 0.8;
 }
 </style>
