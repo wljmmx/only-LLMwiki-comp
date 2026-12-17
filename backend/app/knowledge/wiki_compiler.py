@@ -1178,6 +1178,21 @@ class WikiCompiler:
                         _slug_order: list[str] = []
                         for _i, _cr in enumerate(comp_results):
                             _cr_body = _cr.get('compiled_content', '')
+                            # P0-fix: 过滤薄内容——有效内容 < 80 字符的编译结果跳过建页
+                            _cr_effective = re.sub(
+                                r"^#+\s+", "", _cr_body, flags=re.MULTILINE)
+                            _cr_effective = re.sub(r"\[\[.*?\]\]", "", _cr_effective)
+                            _cr_effective = re.sub(r"^>\s+", "", _cr_effective, flags=re.MULTILINE)
+                            _cr_effective = re.sub(r"来源.*$", "", _cr_effective, flags=re.MULTILINE)
+                            _cr_effective = re.sub(r"---+$", "", _cr_effective)
+                            _cr_effective = re.sub(r"\n{2,}", "\n", _cr_effective).strip()
+                            if len(_cr_effective) < 80:
+                                logger.info(
+                                    "wiki_skip_thin_content",
+                                    slug_hint=_cr_body[:30],
+                                    effective_len=len(_cr_effective),
+                                )
+                                continue
                             _cr_slug = ""
                             # 从编译内容提取 H1 标题作为 slug
                             for _line in _cr_body.splitlines():
@@ -1202,6 +1217,22 @@ class WikiCompiler:
                             continue
                         section_content_parts = [cr['compiled_content'] for cr in _split_results]
                         section_body = "\n\n".join(section_content_parts)
+
+                        # P0-fix: 薄内容过滤——有效内容 < 80 字符的 section 跳过建页
+                        _section_effective = re.sub(
+                            r"^#+\s+", "", section_body, flags=re.MULTILINE)
+                        _section_effective = re.sub(r"\[\[.*?\]\]", "", _section_effective)
+                        _section_effective = re.sub(r"^>\s+", "", _section_effective, flags=re.MULTILINE)
+                        _section_effective = re.sub(r"来源.*$", "", _section_effective, flags=re.MULTILINE)
+                        _section_effective = re.sub(r"---+$", "", _section_effective)
+                        _section_effective = re.sub(r"\n{2,}", "\n", _section_effective).strip()
+                        if len(_section_effective) < 80:
+                            logger.info(
+                                "wiki_skip_thin_section",
+                                section=_split_section[:30],
+                                effective_len=len(_section_effective),
+                            )
+                            continue
 
                         # P0-fix: slug 已从 H1 标题提取（_split_groups 中），
                         # 此处仅做兜底

@@ -86,15 +86,24 @@ class MarkItDownAdapter:
         例如：
         "1.1 章节标题" → "## 1.1 章节标题"
         "2.2.3 子章节" → "### 2.2.3 子章节"
+
+        P0-fix: 过滤误识别——仅转换短标题（<30字符）且不以句号/分号结尾的行，
+        避免将编号段落（如"1. 容易理解和学习；"）误转为标题。
         """
         result = []
         for line in lines:
             m = re.match(r"^(\d+(?:\.\d+)*)\s+(.+)$", line.strip())
             if m:
                 number_str = m.group(1)
-                title = m.group(2)
+                title = m.group(2).strip()
                 level = len(number_str.split("."))
-                if level <= 6:
+                # P0-fix: 仅转换真正的标题（短标题，非完整句子）
+                is_real_heading = (
+                    len(title) <= 30
+                    and not title.endswith(("；", "。", "，", "!", "?"))
+                    and not title.endswith(("：", ":"))
+                )
+                if is_real_heading and level <= 6:
                     result.append("#" * level + " " + number_str + " " + title)
                     continue
             result.append(line)
