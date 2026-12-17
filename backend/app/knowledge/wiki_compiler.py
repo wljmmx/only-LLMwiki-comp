@@ -923,9 +923,9 @@ class WikiCompiler:
             )
             if not entities:
                 logger.info("wiki_compiler_no_entities", doc_id=doc_id)
-                # 无实体也更新状态
+                # P0-fix: 无实体时仍编译 wiki 页面（仅跳过图谱编译）
+                # Wiki 页面生成不应依赖实体抽取——段落内容本身就是编译来源
                 self.store.update_status(doc_id, "compiled")
-                # 无实体时 compile/index 阶段标记为空跑
                 if start_index <= 2:
                     _track("compile", "output", serialize_compile_result_summary(result))
                     _update_step("compile", "done")
@@ -933,7 +933,7 @@ class WikiCompiler:
                     _track("index", "output", {"index_rebuilt": False, "slugs": []})
                     _update_step("index", "done")
                 _finish_run("done")
-                return result
+                # 不 return，继续执行段落编译（entities 为空列表，para_entities_map 为空）
 
             # P3-4: 统一编译 — 复用已有 extraction 写入知识图谱（避免重复 parse+extract）
             if also_compile_graph:
@@ -4533,16 +4533,29 @@ H{level}
 
     @staticmethod
     def _split_frontmatter(md: str) -> tuple[dict, str]:
-        if not md.startswith("---"):
+        if not md.startswith("---\n") and not md.startswith("---\r\n"):
             return {}, md
-        parts = md.split("---", 2)
-        if len(parts) < 3:
+        # P0-fix: 只匹配前两个 --- 分隔符，避免 body 中的 --- 被误分割
+        # 找到第一个 --- 后的换行，然后找下一个独占一行的 ---
+        lines = md.splitlines(keepends=True)
+        if not lines or lines[0].strip() != "---":
             return {}, md
+        end_idx = -1
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                end_idx = i
+                break
+        if end_idx == -1:
+            return {}, md
+        fm_text = "".join(lines[1:end_idx])
+        body = "".join(lines[end_idx + 1:])
         try:
-            meta = yaml.safe_load(parts[1]) or {}
+            meta = yaml.safe_load(fm_text) or {}
         except yaml.YAMLError:
             meta = {}
-        return meta, parts[2].lstrip("\n")
+        if not isinstance(meta, dict):
+            meta = {}
+        return meta, body.lstrip("\n")
 
     @staticmethod
     def _extract_property_lines(body_md: str) -> list[str]:

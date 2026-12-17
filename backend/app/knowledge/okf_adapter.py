@@ -246,15 +246,26 @@ def extract_description(body: str, max_len: int = 160) -> str:
     """从正文抽取一句话描述（用于 OKF description 字段）
 
     策略：取「## 概述」章节首段；若无，取首段非标题文本。
+    跳过 markdown 表格行（| 开头）和代码块（``` 包裹）。
     """
     lines = body.splitlines()
     in_overview = False
     in_any_section = False
+    in_code_block = False
     first_para: list[str] = []
     overview_para: list[str] = []
 
     for line in lines:
         stripped = line.strip()
+        # 跟踪代码块状态
+        if stripped.startswith("```"):
+            in_code_block = not in_code_block
+            continue
+        if in_code_block:
+            continue
+        # 跳过 markdown 表格行
+        if stripped.startswith("|"):
+            continue
         if stripped.startswith("## "):
             in_any_section = True
             in_overview = "概述" in stripped or "overview" in stripped.lower()
