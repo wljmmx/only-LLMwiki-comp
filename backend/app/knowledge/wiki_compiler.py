@@ -1162,67 +1162,93 @@ class WikiCompiler:
                 for section, comp_results in section_groups.items():
                     if not comp_results:
                         continue
-                    section_content_parts = [cr['compiled_content'] for cr in comp_results]
-                    section_body = "\n\n".join(section_content_parts)
 
-                    # P0-fix: 使用 md5 稳定哈希替代 hash()（PYTHONHASHSEED 随机化）
-                    # P0-fix: slug 加文档前缀避免跨文档 section 碰撞
-                    import hashlib as _hl
-                    _stable_hash = _hl.md5(section.encode("utf-8")).hexdigest()[:8]
-                    section_slug = _slugify(section) or f"section-{_stable_hash}"
-                    if not section_slug:
-                        section_slug = f"section-{_stable_hash}"
+                    # P0-fix: 无章节标题文档的主题拆分
+                    # 当 section 为"未分类"且有多个编译结果时，
+                    # 按段落拆分为多个 wiki 页面（而非打包一页）
+                    _is_uncategorized = (section == "未分类" or not section.strip())
+                    _multi_split = _is_uncategorized and len(comp_results) > 1
 
-                    # P0-fix: 内容类型感知（替代硬编码 concept）
-                    _page_type = self._determine_page_type(section, section_body)
+                    if _multi_split:
+                        # 每个编译结果生成独立 wiki 页面
+                        _split_groups = [(f"topic-{i}", [cr])
+                                         for i, cr in enumerate(comp_results)]
+                    else:
+                        _split_groups = [(section, comp_results)]
 
-                    page = WikiPage(
-                        slug=section_slug,
-                        title=section,
-                        type=_page_type,
-                        tags=["section", _slugify(section)[:20]],
-                        sources=[source_entry],
-                        body_md=section_body,
-                        review_status="auto",
-                        llm_error=None,
-                        source_doc_id=source_entry.get("doc_id", ""),
-                        paragraph_labels=[],
-                    )
-                    try:
-                        outcome = self._save_page(page, force=force)
-                        self._sync_page_to_graph(page)
-                        result.slugs.append(page.slug)
-                        if outcome == "created":
-                            result.pages_created += 1
-                        elif outcome == "updated":
-                            result.pages_updated += 1
+                    for _split_section, _split_results in _split_groups:
+                        if not _split_results:
+                            continue
+                        section_content_parts = [cr['compiled_content'] for cr in _split_results]
+                        section_body = "\n\n".join(section_content_parts)
+
+                        # P0-fix: 使用 md5 稳定哈希替代 hash()（PYTHONHASHSEED 随机化）
+                        import hashlib as _hl
+                        _stable_hash = _hl.md5(_split_section.encode("utf-8")).hexdigest()[:8]
+                        section_slug = _slugify(_split_section) or f"section-{_stable_hash}"
+                        if not section_slug:
+                            section_slug = f"section-{_stable_hash}"
+
+                        # P0-fix: 拆分时用段落标题作为页面标题
+                        if _multi_split:
+                            _page_title = _split_section
+                            # 尝试从编译内容提取 H1 标题
+                            for _line in section_body.splitlines():
+                                if _line.startswith("# ") and not _line.startswith("## "):
+                                    _page_title = _line[2:].strip()
+                                    break
                         else:
-                            result.pages_unchanged += 1
-                        # 记录段落→页面的贡献关系（P1: SectionContribution 持久化）
-                        # 用于反向追溯：给定 wiki 页面，查询其内容由哪些段落贡献
+                            _page_title = section
+
+                        # P0-fix: 内容类型感知（替代硬编码 concept）
+                        _page_type = self._determine_page_type(_split_section, section_body)
+
+                        page = WikiPage(
+                            slug=section_slug,
+                            title=_page_title,
+                            type=_page_type,
+                            tags=["section", _slugify(_split_section)[:20]],
+                            sources=[source_entry],
+                            body_md=section_body,
+                            review_status="auto",
+                            llm_error=None,
+                            source_doc_id=source_entry.get("doc_id", ""),
+                            paragraph_labels=[],
+                        )
                         try:
-                            section_id = f"{doc.doc_id}:{section_slug}"
-                            source_doc_id = source_entry.get("doc_id", doc.doc_id)
-                            for cr in comp_results:
-                                para_idx = cr.get("para_index")
-                                if para_idx is not None:
-                                    para_section_id = f"{section_id}:p{para_idx}"
-                                    self.section_store.add_contribution(
-                                        section_id=para_section_id,
-                                        source_doc_id=source_doc_id,
-                                        target_type="wiki_page",
-                                        target_slug=page.slug,
-                                        contribution_type="primary",
-                                        compiled_version=1,
-                                    )
-                        except Exception as contrib_err:  # noqa: BLE001
-                            logger.warning(
-                                "section_contribution_record_failed",
-                                slug=page.slug, error=str(contrib_err),
-                            )
-                    except Exception as e:
-                        logger.exception("wiki_compiler_section_save_failed", slug=section_slug)
-                        result.errors.append(f"章节 {section} 保存失败: {e}")
+                            outcome = self._save_page(page, force=force)
+                            self._sync_page_to_graph(page)
+                            result.slugs.append(page.slug)
+                            if outcome == "created":
+                                result.pages_created += 1
+                            elif outcome == "updated":
+                                result.pages_updated += 1
+                            else:
+                                result.pages_unchanged += 1
+                            # 记录段落→页面的贡献关系（P1: SectionContribution 持久化）
+                            try:
+                                section_id = f"{doc.doc_id}:{section_slug}"
+                                source_doc_id = source_entry.get("doc_id", doc.doc_id)
+                                for cr in _split_results:
+                                    para_idx = cr.get("para_index")
+                                    if para_idx is not None:
+                                        para_section_id = f"{section_id}:p{para_idx}"
+                                        self.section_store.add_contribution(
+                                            section_id=para_section_id,
+                                            source_doc_id=source_doc_id,
+                                            target_type="wiki_page",
+                                            target_slug=page.slug,
+                                            contribution_type="primary",
+                                            compiled_version=1,
+                                        )
+                            except Exception as contrib_err:  # noqa: BLE001
+                                logger.warning(
+                                    "section_contribution_record_failed",
+                                    slug=page.slug, error=str(contrib_err),
+                                )
+                        except Exception as e:
+                            logger.exception("wiki_compiler_section_save_failed", slug=section_slug)
+                            result.errors.append(f"章节 {section} 保存失败: {e}")
 
                 # ── Phase 3: 保留实体级 Wiki 页面编译（实体浏览入口） ──
                 total_entities = len(entities)
