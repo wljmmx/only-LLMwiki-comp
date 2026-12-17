@@ -252,12 +252,15 @@ onMounted(() => {
   height: 56px;
   box-sizing: border-box;
   flex-shrink: 0;
+  background: var(--opskg-bg-elevated);
 }
 .logo-icon {
   font-size: var(--opskg-fs-xl);
+  color: var(--opskg-color-primary);
 }
 .logo-text {
   color: var(--opskg-text-1);
+  letter-spacing: -0.3px;
 }
 .header {
   display: flex;
@@ -268,6 +271,7 @@ onMounted(() => {
   gap: var(--opskg-sp-3);
   border-bottom: 1px solid var(--opskg-border-color);
   flex-shrink: 0;
+  background: var(--opskg-bg-elevated);
 }
 .header-left {
   display: flex;
@@ -337,6 +341,7 @@ onMounted(() => {
   overflow-y: auto;
   flex: 1;
   min-width: 0;
+  background: var(--opskg-bg-body);
 }
 .content-inner {
   width: 100%;

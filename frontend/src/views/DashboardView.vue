@@ -13,6 +13,15 @@ import type { DocumentMeta, ReviewItem, GraphStats, DocumentStats, ReviewStats, 
 
 const router = useRouter()
 
+// 现代化：令牌化颜色常量（替代硬编码色值）
+const COLORS = {
+  primary: 'var(--opskg-color-primary)',
+  success: 'var(--opskg-color-success)',
+  warning: 'var(--opskg-color-warning)',
+  danger: 'var(--opskg-color-danger)',
+  parameter: 'var(--opskg-node-parameter)',
+}
+
 // P2-8: 历史快照（localStorage），用于 sparkline 趋势 + 环比 delta
 const SNAPSHOT_KEY = 'opskg:dashboard:snapshots'
 const MAX_SNAPSHOTS = 8
@@ -140,7 +149,7 @@ function deltaText(delta: { value: number; pct: number } | null): string {
 
 function deltaColor(delta: { value: number; pct: number } | null): string {
   if (!delta) return ''
-  return delta.value >= 0 ? '#18a058' : '#d03050'
+  return delta.value >= 0 ? COLORS.success : COLORS.danger
 }
 
 const documentColumns = [
@@ -252,9 +261,9 @@ function drillTo(route: string) {
                 width="80" height="24" viewBox="0 0 80 24"
               >
                 <polyline
-                  :points="sparklinePath('docs', '#2080f0')"
+                  :points="sparklinePath('docs', COLORS.primary)"
                   fill="none"
-                  stroke="#2080f0"
+                  :stroke="COLORS.primary"
                   stroke-width="1.5"
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -280,9 +289,9 @@ function drillTo(route: string) {
                 width="80" height="24" viewBox="0 0 80 24"
               >
                 <polyline
-                  :points="sparklinePath('entities', '#18a058')"
+                  :points="sparklinePath('entities', COLORS.success)"
                   fill="none"
-                  stroke="#18a058"
+                  :stroke="COLORS.success"
                   stroke-width="1.5"
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -303,7 +312,7 @@ function drillTo(route: string) {
             <NStatistic
               label="审查待办"
               :value="reviewStats?.pending ?? 0"
-              value-style="color: #f0a020"
+              :value-style="{ color: COLORS.warning }"
             />
             <div class="stat-extra">
               <svg
@@ -312,9 +321,9 @@ function drillTo(route: string) {
                 width="80" height="24" viewBox="0 0 80 24"
               >
                 <polyline
-                  :points="sparklinePath('pending', '#f0a020')"
+                  :points="sparklinePath('pending', COLORS.warning)"
                   fill="none"
-                  stroke="#f0a020"
+                  :stroke="COLORS.warning"
                   stroke-width="1.5"
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -340,9 +349,9 @@ function drillTo(route: string) {
                 width="80" height="24" viewBox="0 0 80 24"
               >
                 <polyline
-                  :points="sparklinePath('indexed', '#7c4dff')"
+                  :points="sparklinePath('indexed', COLORS.parameter)"
                   fill="none"
-                  stroke="#7c4dff"
+                  :stroke="COLORS.parameter"
                   stroke-width="1.5"
                   stroke-linecap="round"
                   stroke-linejoin="round"

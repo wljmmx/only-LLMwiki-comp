@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { NInput, NModal, NScrollbar } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
+import AppIcon from '@/components/common/AppIcon.vue'
 
 interface SearchResult {
   title: string
@@ -103,14 +104,14 @@ if (typeof document !== 'undefined') {
       @click="open"
     >
       <template #prefix>
-        <span class="search-icon">🔍</span>
+        <AppIcon name="search" :size="16" class="search-icon" />
       </template>
       <template #suffix>
         <kbd class="kbd-hint">⌘K</kbd>
       </template>
     </NInput>
     <div v-else class="search-icon-collapsed" @click="open" title="搜索页面 (Cmd+K)">
-      🔍
+      <AppIcon name="search" :size="18" />
     </div>
   </div>
 
@@ -133,7 +134,7 @@ if (typeof document !== 'undefined') {
         @keydown.enter="filteredResults[0] && navigateTo(filteredResults[0].path)"
       >
         <template #prefix>
-          <span class="search-icon">🔍</span>
+          <AppIcon name="search" :size="18" class="search-icon" />
         </template>
       </NInput>
       <NScrollbar v-if="filteredResults.length > 0" style="max-height: 360px">

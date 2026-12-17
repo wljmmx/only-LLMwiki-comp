@@ -26,21 +26,21 @@ const theme = computed(() => (appStore.darkMode ? darkTheme : null))
 const naiveLocale = computed(() => (locale.value === 'en-US' ? enUS : zhCN))
 const naiveDateLocale = computed(() => (locale.value === 'en-US' ? dateEnUS : dateZhCN))
 
-// P0-2: Naive UI 主题覆盖，对齐品牌令牌
+// P0-2: Naive UI 主题覆盖，对齐品牌令牌（现代化：响应暗色模式）
 const themeOverrides = computed<GlobalThemeOverrides>(() => {
   const isDark = appStore.darkMode
   return {
     common: {
-      primaryColor: '#2080f0',
-      primaryColorHover: '#4098fc',
-      primaryColorPressed: '#1060d4',
-      primaryColorSuppl: '#2080f0',
-      successColor: '#18a058',
-      warningColor: '#f0a020',
-      errorColor: '#d03050',
-      infoColor: '#70c0e8',
-      borderRadius: '8px',
-      borderRadiusSmall: '4px',
+      primaryColor: isDark ? '#4098fc' : '#2080f0',
+      primaryColorHover: isDark ? '#5ba8ff' : '#4098fc',
+      primaryColorPressed: isDark ? '#1a6fd4' : '#1060d4',
+      primaryColorSuppl: isDark ? '#4098fc' : '#2080f0',
+      successColor: isDark ? '#36b76d' : '#18a058',
+      warningColor: isDark ? '#f5b54d' : '#f0a020',
+      errorColor: isDark ? '#e54871' : '#d03050',
+      infoColor: isDark ? '#8ad8f0' : '#70c0e8',
+      borderRadius: '10px',
+      borderRadiusSmall: '6px',
       fontFamily:
         "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
       fontSize: '14px',
@@ -48,14 +48,31 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
     Card: {
       borderRadius: '12px',
       boxShadow: isDark
-        ? '0 1px 3px rgba(0,0,0,0.3)'
-        : '0 1px 3px rgba(0,0,0,0.08)',
+        ? '0 1px 3px rgba(0,0,0,0.24), 0 1px 2px rgba(0,0,0,0.20)'
+        : '0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)',
+      paddingMedium: '20px',
+      paddingSmall: '14px',
     },
     Menu: {
       borderRadius: '8px',
+      itemColorActive: isDark ? 'rgba(64,152,252,0.15)' : 'rgba(32,128,240,0.10)',
+      itemColorActiveHover: isDark ? 'rgba(64,152,252,0.20)' : 'rgba(32,128,240,0.14)',
     },
     Button: {
       fontWeight: '500',
+      borderRadiusMedium: '10px',
+      borderRadiusSmall: '6px',
+    },
+    Input: {
+      borderRadius: '8px',
+    },
+    Tag: {
+      borderRadius: '6px',
+    },
+    Table: {
+      borderRadius: '10px',
+      thColor: isDark ? '#26262a' : '#f9fafb',
+      tdColor: isDark ? '#1f1f23' : '#ffffff',
     },
   }
 })

@@ -13,6 +13,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { NCard, NForm, NFormItem, NInput, NButton, NAlert, NSpace, NDivider } from 'naive-ui'
 import { useAuthStore } from '@/stores/auth'
 import { useMessage } from 'naive-ui'
+import AppIcon from '@/components/common/AppIcon.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -127,7 +128,9 @@ function handleOIDC(providerName: string) {
   <div class="login-container">
     <div class="login-box">
       <div class="login-header">
-        <div class="logo-icon">📚</div>
+        <div class="logo-icon">
+          <AppIcon name="wiki" :size="40" />
+        </div>
         <h1 class="login-title">OpsKG</h1>
         <p class="login-subtitle">AI 驱动的运维知识管理系统</p>
       </div>
@@ -255,7 +258,7 @@ function handleOIDC(providerName: string) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, var(--opskg-color-primary) 0%, #1060d4 100%);
   padding: 20px;
 }
 
@@ -271,8 +274,8 @@ function handleOIDC(providerName: string) {
 }
 
 .logo-icon {
-  font-size: 48px;
   margin-bottom: 8px;
+  color: #fff;
 }
 
 .login-title {
@@ -280,12 +283,14 @@ function handleOIDC(providerName: string) {
   font-weight: 700;
   margin: 0;
   color: #fff;
+  letter-spacing: -0.5px;
 }
 
 .login-subtitle {
   font-size: 14px;
   margin: 8px 0 0;
   opacity: 0.85;
+  color: #fff;
 }
 
 .login-card {
