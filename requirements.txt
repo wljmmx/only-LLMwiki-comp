@@ -148,19 +148,19 @@ limits==5.8.0
     # via slowapi
 llvmlite==0.48.0
     # via numba
-lxml==6.1.1
+lxml==6.2.1
     # via
     #   markitdown
     #   python3-saml
     #   unstructured
     #   xmlsec
-magika==0.6.3
+magika==1.0.3
     # via markitdown
-mammoth==1.11.0
+mammoth==1.13.1
     # via markitdown
 markdownify==1.2.3
     # via markitdown
-markitdown[docx,xlsx]==0.1.6
+markitdown[docx,xlsx]==0.1.10
     # via -r requirements.in
 marshmallow==3.26.2
     # via dataclasses-json
@@ -261,7 +261,7 @@ pandas==3.0.3
     # via markitdown
 pdfminer-six==20260107
     # via pdfplumber
-pdfplumber==0.11.10
+pdfplumber==0.11.11
     # via -r requirements.in
 pillow==12.3.0
     # via pdfplumber
@@ -298,9 +298,9 @@ pygments==2.20.0
     # via pytest
 pyjwt==2.13.0
     # via -r requirements.in
-pypdf==6.14.2
+pypdf==7.4.0
     # via unstructured-client
-pypdfium2==5.11.0
+pypdfium2==5.15.2
     # via
     #   pdfplumber
     #   unstructured-client
@@ -406,9 +406,9 @@ typing-inspection==0.4.2
     #   fastapi
     #   pydantic
     #   pydantic-settings
-unstructured==0.18.32
+unstructured==0.27.39
     # via -r requirements.in
-unstructured-client==0.45.0
+unstructured-client==0.47.0
     # via unstructured
 urllib3==2.7.0
     # via requests
