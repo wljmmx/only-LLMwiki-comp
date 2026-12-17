@@ -161,6 +161,16 @@ class Exporter:
                 code_lines.append(line)
                 continue
 
+            # 图片：![alt](url)
+            img_match = re.match(r"^!\[([^\]]*)\]\((.+?)\)\s*$", stripped)
+            if img_match:
+                if in_table:
+                    flush_table()
+                alt = img_match.group(1)
+                url = img_match.group(2)
+                self._add_image(doc, url, alt)
+                continue
+
             # 表格
             if stripped.startswith("|") and stripped.endswith("|"):
                 if not in_table:
@@ -214,10 +224,33 @@ class Exporter:
             if not stripped:
                 continue
 
-            # 普通段落
+            # 公式块（$$...$$）
+            if stripped.startswith("$$") and stripped.endswith("$$") and len(stripped) > 4:
+                formula = stripped[2:-2].strip()
+                p = doc.add_paragraph()
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                run = p.add_run(formula)
+                run.font.name = "Cambria Math"
+                run.font.size = Pt(12)
+                run.italic = True
+                continue
+
+            # 普通段落（含行内公式 $...$）
             text = self._strip_inline_md(stripped)
             if text:
-                doc.add_paragraph(text)
+                # 处理行内公式 $...$
+                if "$" in text:
+                    p = doc.add_paragraph()
+                    parts = re.split(r"(\$[^$]+\$)", text)
+                    for part in parts:
+                        if part.startswith("$") and part.endswith("$") and len(part) > 2:
+                            run = p.add_run(part[1:-1])
+                            run.font.name = "Cambria Math"
+                            run.italic = True
+                        else:
+                            p.add_run(part)
+                else:
+                    doc.add_paragraph(text)
 
         if in_table:
             flush_table()
@@ -227,6 +260,43 @@ class Exporter:
         buf = io.BytesIO()
         doc.save(buf)
         return buf.getvalue()
+
+    @staticmethod
+    def _add_image(doc, url: str, alt: str = "") -> None:
+        """将图片嵌入 Word 文档
+
+        支持 HTTP/HTTPS URL 和本地文件路径。
+        下载失败或文件不存在时插入占位文本。
+        """
+        from docx.shared import Inches
+
+        img_bytes = None
+        try:
+            if url.startswith(("http://", "https://")):
+                import requests as _req
+
+                resp = _req.get(url, timeout=15)
+                if resp.status_code == 200:
+                    img_bytes = resp.content
+            else:
+                # 本地文件路径
+                from pathlib import Path as _P
+                p = _P(url)
+                if p.exists():
+                    img_bytes = p.read_bytes()
+        except Exception:
+            img_bytes = None
+
+        if img_bytes:
+            try:
+                import io as _io
+                doc.add_picture(_io.BytesIO(img_bytes), width=Inches(5.5))
+                if alt:
+                    doc.paragraphs[-1].add_run(f"\n{alt}").italic = True
+            except Exception:
+                doc.add_paragraph(f"[图片无法嵌入: {alt or url}]")
+        else:
+            doc.add_paragraph(f"[图片缺失: {alt or url}]")
 
     @staticmethod
     def _strip_inline_md(text: str) -> str:
