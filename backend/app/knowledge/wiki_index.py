@@ -107,9 +107,16 @@ def list_wiki_pages(limit: int = 500) -> list[dict]:
     doc_keys = [r["doc_key"] for r in wiki_rows]
     latest_map = vc.get_latest_batch(doc_keys)
 
+    # P0-fix: 按 slug 去重——list_by_prefix 返回所有版本行，
+    # 同 slug 的多个版本只保留最新版本，避免树结构中出现重复页面
+    # 且不同版本可能 frontmatter type 不一致（如 concept vs runbook）
+    seen_slugs: set[str] = set()
     pages = []
     for r in wiki_rows:
         slug = _slug_from_key(r["doc_key"])
+        if slug in seen_slugs:
+            continue  # 已处理过该 slug 的更新版本，跳过旧版本
+        seen_slugs.add(slug)
         latest = latest_map.get(r["doc_key"])
         if not latest:
             continue
