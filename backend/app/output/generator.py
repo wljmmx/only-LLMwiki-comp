@@ -600,3 +600,39 @@ class DocumentGenerator:
             generated_at='',
             file_path=str(file_path),
         )
+
+    def delete_document(self, doc_id: str) -> bool:
+        """删除已生成文档（P0-fix: 删除文件 + 生成记录）"""
+        import json
+
+        # 从全局记录读取输出目录（文件可能在指定目录）
+        output_dir = self.output_dir
+        try:
+            if self._records_path.exists():
+                records = json.loads(self._records_path.read_text(encoding="utf-8"))
+                rec = records.get(doc_id, {})
+                output_dir = Path(rec.get("output_dir", str(self.output_dir)))
+        except Exception:  # noqa: BLE001
+            pass
+
+        # 删除 md / docx / html 文件
+        for ext in ("md", "docx", "html"):
+            f = output_dir / f'{doc_id}.{ext}'
+            if f.exists():
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+
+        # 删除生成记录
+        try:
+            if self._records_path.exists():
+                records = json.loads(self._records_path.read_text(encoding="utf-8"))
+                records.pop(doc_id, None)
+                self._records_path.write_text(
+                    json.dumps(records, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+        except Exception:  # noqa: BLE001
+            pass
+        return True

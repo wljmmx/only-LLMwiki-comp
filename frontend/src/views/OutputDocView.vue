@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, h } from 'vue'
 import {
   NCard, NTag, NSpace, NButton, NSelect, NInput, NAlert, NDivider,
   NDataTable, NModal, NSpin, NRadioGroup, NRadio, NCheckbox, useMessage,
@@ -193,7 +193,40 @@ const docColumns = [
   { title: '文档标题', key: 'title', ellipsis: { tooltip: true } },
   { title: '模板', key: 'template_name', width: 120 },
   { title: '生成时间', key: 'generated_at', width: 180 },
-  { title: '操作', key: 'actions', width: 200 },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 180,
+    render: (row: any) => {
+      const tag = h(
+        'span',
+        null,
+        [
+          h(NButton, {
+            size: 'tiny',
+            quaternary: true,
+            type: 'primary',
+            onClick: () => viewDoc(row.doc_id),
+          }, () => '查看'),
+          h(NButton, {
+            size: 'tiny',
+            quaternary: true,
+            type: 'info',
+            style: 'margin-left: 8px',
+            onClick: () => openDoc(row.doc_id),
+          }, () => '打开'),
+          h(NButton, {
+            size: 'tiny',
+            quaternary: true,
+            type: 'error',
+            style: 'margin-left: 8px',
+            onClick: () => deleteDoc(row.doc_id),
+          }, () => '删除'),
+        ],
+      )
+      return tag
+    },
+  },
 ]
 
 async function loadGeneratedDocs() {
@@ -241,6 +274,95 @@ function viewDoc(docId: string) {
     .catch(() => message.error('加载文档失败'))
 }
 
+// P0-fix: 直接通过界面打开文档（新标签页）
+function openDoc(docId: string) {
+  const token = getAuthToken()
+  const url = `/api/output/docs/${docId}/download?format=markdown`
+  if (token) {
+    window.open(url, '_blank')
+  } else {
+    window.open(url, '_blank')
+  }
+}
+
+// P0-fix: 删除已生成文档（文件 + 记录）
+async function deleteDoc(docId: string) {
+  try {
+    const token = getAuthToken()
+    const resp = await fetch(`/api/output/docs/${docId}`, {
+      method: 'DELETE',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (resp.ok) {
+      message.success('文档已删除')
+      await loadGeneratedDocs()
+    } else {
+      message.error('删除失败')
+    }
+  } catch {
+    message.error('删除请求失败')
+  }
+}
+
+// ── P0-fix: 补充添加范围外的 Wiki 页面 ──
+const allWikiPages = ref<any[]>([])        // 全部 wiki 页面（补充选择源）
+const showAddPages = ref(false)            // 补充添加弹窗
+const addPageSearch = ref('')
+const addPageSelected = ref<string[]>([])
+const addPageOptions = computed(() => {
+  const q = addPageSearch.value.trim().toLowerCase()
+  const selected = new Set([...recalledPages.value.map((p: any) => p.slug), ...selectedSlugs.value])
+  let list = allWikiPages.value.filter(p => !selected.has(p.slug))
+  if (q) list = list.filter(p => (p.title || '').toLowerCase().includes(q) || (p.slug || '').toLowerCase().includes(q))
+  return list.map((p: any) => ({ label: `${p.title}（${p.type}）`, value: p.slug }))
+})
+
+async function loadAllWikiPages() {
+  try {
+    const token = getAuthToken()
+    const resp = await fetch('/api/llm-wiki/pages?limit=500', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (resp.ok) {
+      const data = await resp.json()
+      allWikiPages.value = data.pages || []
+    }
+  } catch { /* silent */ }
+}
+
+function openAddPages() {
+  if (allWikiPages.value.length === 0) {
+    loadAllWikiPages()
+  }
+  addPageSearch.value = ''
+  addPageSelected.value = []
+  showAddPages.value = true
+}
+
+function confirmAddPages(added: string[]) {
+  // 把补充页面合并进 recalledPages（去重），并默认选中
+  const existing = new Set(recalledPages.value.map((p: any) => p.slug))
+  for (const slug of added) {
+    if (existing.has(slug)) continue
+    const page = allWikiPages.value.find((p: any) => p.slug === slug)
+    if (page) {
+      recalledPages.value.push({
+        slug: page.slug,
+        title: page.title,
+        type: page.type,
+        score: 0,
+        snippet: '',
+        added: true,  // 标记为补充添加
+      })
+    }
+  }
+  // 确保补充的页面被选中
+  for (const slug of added) {
+    if (!selectedSlugs.value.includes(slug)) selectedSlugs.value.push(slug)
+  }
+  showAddPages.value = false
+}
+
 onMounted(() => {
   loadGeneratedDocs()
   loadTemplates()
@@ -281,9 +403,14 @@ onMounted(() => {
             <n-tag type="info">
               已召回 {{ recalledPages.length }} 个页面，已选 {{ selectedSlugs.length }} 个
             </n-tag>
-            <n-button size="small" quaternary @click="toggleSelectAll">
-              {{ selectedSlugs.length === recalledPages.length ? '取消全选' : '全选' }}
-            </n-button>
+            <n-space>
+              <n-button size="small" quaternary @click="openAddPages">
+                补充添加页面
+              </n-button>
+              <n-button size="small" quaternary @click="toggleSelectAll">
+                {{ selectedSlugs.length === recalledPages.length ? '取消全选' : '全选' }}
+              </n-button>
+            </n-space>
           </n-space>
           <div class="page-list">
             <div
@@ -298,10 +425,11 @@ onMounted(() => {
                 @update:checked="selectedSlugs.includes(p.slug) ? selectedSlugs = selectedSlugs.filter(s => s !== p.slug) : selectedSlugs.push(p.slug)"
               />
               <span class="page-title">{{ p.title }}</span>
+              <n-tag v-if="p.added" size="tiny" type="warning">补充</n-tag>
               <n-tag size="tiny" :type="p.type === 'runbook' ? 'success' : p.type === 'concept' ? 'info' : 'default'">
                 {{ p.type }}
               </n-tag>
-              <span class="page-score">相关度 {{ p.score }}</span>
+              <span class="page-score">{{ p.added ? '手动补充' : '相关度 ' + p.score }}</span>
             </div>
           </div>
         </n-space>
@@ -414,6 +542,36 @@ onMounted(() => {
           </n-button>
         </n-space>
       </div>
+    </n-modal>
+
+    <!-- 补充添加页面弹窗（范围外 Wiki 页面） -->
+    <n-modal
+      v-model:show="showAddPages"
+      preset="card"
+      title="补充添加 Wiki 页面（范围外）"
+      style="width: 600px; max-height: 70vh"
+      :mask-closable="true"
+    >
+      <n-space vertical>
+        <n-input
+          v-model:value="addPageSearch"
+          placeholder="搜索页面标题或 slug..."
+          clearable
+        />
+        <n-select
+          v-model:value="addPageSelected"
+          multiple
+          filterable
+          :options="addPageOptions"
+          placeholder="选择要补充添加的页面（不在自动召回范围内）"
+          style="width: 100%"
+          :max-tag-count="3"
+        />
+        <n-space justify="end">
+          <n-button @click="showAddPages = false">取消</n-button>
+          <n-button type="primary" @click="confirmAddPages(addPageSelected)">添加</n-button>
+        </n-space>
+      </n-space>
     </n-modal>
 
     <!-- 文档预览弹窗 -->

@@ -374,6 +374,17 @@ async def output_doc_download(
     )
 
 
+@router.delete("/output/docs/{doc_id}", dependencies=[Depends(verify_token)])
+async def output_doc_delete(doc_id: str) -> dict:
+    """删除已生成文档（P0-fix: 删除文件 + 生成记录）"""
+    generator = DocumentGenerator()
+    doc = generator.get_document(doc_id)
+    if doc is None:
+        raise HTTPException(404, f"文档不存在: {doc_id}")
+    generator.delete_document(doc_id)
+    return {"deleted": True, "doc_id": doc_id}
+
+
 # ── 经验蒸馏 API ──
 
 @router.post("/output/experience/distill", dependencies=[Depends(verify_token)])
