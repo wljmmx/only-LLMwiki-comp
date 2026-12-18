@@ -1536,6 +1536,15 @@ class FixDeadlinksRequest(BaseModel):
         "remove_link",
         description="修复模式: remove_link（删除死链引用）| create_stub（创建占位页面）",
     )
+    # P0-fix: 单页修复——只处理指定 source 页面的死链（空=全部）
+    slug: str = Field("", description="指定 source slug（空=修复全部死链）")
+
+
+class RepairEmptySectionRequest(BaseModel):
+    """POST /llm-wiki/repair/empty-section 请求体（P0-fix: 清理空章节）"""
+
+    slug: str = Field(..., description="页面 slug")
+    dry_run: bool = Field(False, description="只预览，不实际写入")
 
 
 @router.get("/llm-wiki/maintenance/overview", dependencies=[Depends(verify_token)])
@@ -1709,6 +1718,10 @@ async def llm_wiki_maintenance_fix_deadlinks(body: FixDeadlinksRequest) -> dict:
     all_slugs = get_all_slugs()
     deadlinks = get_all_deadlinks(all_slugs)
 
+    # P0-fix: 单页修复——只处理指定 source 页面的死链
+    if body.slug:
+        deadlinks = [d for d in deadlinks if d.source_slug == body.slug]
+
     if not deadlinks:
         return {
             "fixed_count": 0,
@@ -1821,6 +1834,95 @@ async def llm_wiki_maintenance_fix_deadlinks(body: FixDeadlinksRequest) -> dict:
         "dry_run": body.dry_run,
         "fixed_count": fixed_count,
         "details": modified,
+    }
+
+
+@router.post(
+    "/llm-wiki/repair/empty-section",
+    dependencies=[Depends(verify_token)],
+)
+async def llm_wiki_repair_empty_section(body: RepairEmptySectionRequest) -> dict:
+    """清理指定页面的空章节（P0-fix: 单项修复能力）
+
+    空章节定义：## 标题后紧跟另一个标题（无正文内容）。
+    清理方式：移除空标题行及其后的空行。
+    """
+    vc = get_version_control()
+    latest = vc.get_latest(f"wiki:{body.slug}")
+    if not latest:
+        raise HTTPException(404, f"页面不存在: {body.slug}")
+
+    original = latest["content"]
+    # 拆分 frontmatter 与正文
+    if original.startswith("---"):
+        parts = original.split("---", 2)
+        if len(parts) >= 3:
+            fm, body_md = parts[0] + "---" + parts[1] + "---", parts[2].lstrip("\n")
+        else:
+            fm, body_md = "", original
+    else:
+        fm, body_md = "", original
+
+    lines = body_md.split("\n")
+    removed: list[str] = []
+    new_lines: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        # 检测标题行（## 或 ### 开头）
+        if re.match(r"^#{2,6}\s+\S+", line):
+            # 看后续是否有正文（非空、非标题行）
+            has_content = False
+            j = i + 1
+            while j < len(lines):
+                nxt = lines[j].strip()
+                if not nxt:
+                    j += 1
+                    continue
+                if re.match(r"^#{2,6}\s+\S+", nxt):
+                    break  # 下一个标题 → 当前章节无正文
+                has_content = True
+                break
+            if not has_content:
+                removed.append(line.strip())
+                # 跳过空行与空标题
+                while i < len(lines) and not lines[i].strip():
+                    i += 1
+                continue
+        new_lines.append(line)
+        i += 1
+
+    if not removed:
+        return {
+            "slug": body.slug,
+            "removed_count": 0,
+            "message": "无空章节需要清理",
+        }
+
+    new_content = fm + "\n".join(new_lines)
+    if body.dry_run:
+        return {
+            "slug": body.slug,
+            "dry_run": True,
+            "removed_count": len(removed),
+            "removed_sections": removed,
+        }
+
+    try:
+        vc.save_version(
+            doc_key=f"wiki:{body.slug}",
+            title=latest["title"],
+            content=new_content,
+            change_summary=f"自动清理空章节 {len(removed)} 个",
+        )
+    except Exception as e:
+        raise HTTPException(500, f"清理失败: {e}") from e
+
+    return {
+        "slug": body.slug,
+        "dry_run": False,
+        "removed_count": len(removed),
+        "removed_sections": removed,
     }
 
 

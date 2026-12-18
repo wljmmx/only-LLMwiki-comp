@@ -25,6 +25,8 @@ import {
   recompileStale,
   rebuildIndex,
   ignoreLintIssue,
+  fixDeadlinks,
+  repairEmptySection,
   type LintIssue,
   type LintReport,
 } from '@/api/wiki'
@@ -41,6 +43,10 @@ const lintLoading = ref(false)
 const lintReport = ref<LintReport | null>(null)
 /** P1-12b: 正在忽略中的 issue_key 集合（按钮 loading 态） */
 const ignoringKeys = ref<Set<string>>(new Set())
+/** P0-fix: 正在修复中的 slug 集合（单项修复按钮 loading 态） */
+const repairingSlugs = ref<Set<string>>(new Set())
+/** P0-fix: 一键修复进行中 */
+const oneClickFixing = ref(false)
 
 const typeTagMap: Record<
   string,
@@ -104,7 +110,7 @@ const lintColumns: DataTableColumns<LintIssue> = [
   {
     title: '操作',
     key: 'actions',
-    width: 160,
+    width: 260,
     fixed: 'right',
     render(row: LintIssue) {
       const ignoring = ignoringKeys.value.has(row.issue_key)
@@ -119,6 +125,49 @@ const lintColumns: DataTableColumns<LintIssue> = [
         },
         { default: () => '编辑' },
       )
+      // P0-fix: 按问题类型显示单项修复按钮
+      const fixBtn = (() => {
+        if (row.type === 'stale') {
+          return h(
+            NButton,
+            {
+              size: 'small',
+              quaternary: true,
+              type: 'warning',
+              loading: repairingSlugs.value.has(row.slug),
+              onClick: () => handleRecompilePage(row.slug),
+            },
+            { default: () => '重编译' },
+          )
+        }
+        if (row.type === 'deadlink') {
+          return h(
+            NButton,
+            {
+              size: 'small',
+              quaternary: true,
+              type: 'success',
+              loading: repairingSlugs.value.has(row.slug),
+              onClick: () => handleFixDeadlink(row.slug),
+            },
+            { default: () => '修复链接' },
+          )
+        }
+        if (row.type === 'empty_section') {
+          return h(
+            NButton,
+            {
+              size: 'small',
+              quaternary: true,
+              type: 'info',
+              loading: repairingSlugs.value.has(row.slug),
+              onClick: () => handleCleanEmptySection(row.slug),
+            },
+            { default: () => '清理' },
+          )
+        }
+        return null
+      })()
       const ignoreBtn = h(
         NButton,
         {
@@ -131,7 +180,7 @@ const lintColumns: DataTableColumns<LintIssue> = [
         },
         { default: () => '忽略' },
       )
-      return h(NSpace, { size: 4 }, { default: () => [editBtn, ignoreBtn] })
+      return h(NSpace, { size: 4 }, { default: () => [editBtn, fixBtn, ignoreBtn] })
     },
   },
 ]
@@ -194,6 +243,97 @@ async function handleIgnoreIssue(issue: LintIssue) {
     const rest = new Set(ignoringKeys.value)
     rest.delete(issue.issue_key)
     ignoringKeys.value = rest
+  }
+}
+
+/** P0-fix: 单项修复——重编译过期页面 */
+async function handleRecompilePage(slug: string) {
+  const next = new Set(repairingSlugs.value)
+  next.add(slug)
+  repairingSlugs.value = next
+  try {
+    // stale 页面重编译（批量入口，stale 页全部重编译）
+    const res = await recompileStale(true)
+    message.success(`重编译完成：${res.total_recompiled} 页已更新`)
+    await handleRunLint()
+  } catch (e) {
+    message.error('重编译失败')
+  } finally {
+    const rest = new Set(repairingSlugs.value)
+    rest.delete(slug)
+    repairingSlugs.value = rest
+  }
+}
+
+/** P0-fix: 单项修复——移除指定页面死链 */
+async function handleFixDeadlink(slug: string) {
+  const next = new Set(repairingSlugs.value)
+  next.add(slug)
+  repairingSlugs.value = next
+  try {
+    const res = await fixDeadlinks(slug, 'remove_link', false)
+    message.success(`死链修复完成：${res.fixed_count} 处已移除`)
+    await handleRunLint()
+  } catch (e) {
+    message.error('死链修复失败')
+  } finally {
+    const rest = new Set(repairingSlugs.value)
+    rest.delete(slug)
+    repairingSlugs.value = rest
+  }
+}
+
+/** P0-fix: 单项修复——清理指定页面空章节 */
+async function handleCleanEmptySection(slug: string) {
+  const next = new Set(repairingSlugs.value)
+  next.add(slug)
+  repairingSlugs.value = next
+  try {
+    const res = await repairEmptySection(slug, false)
+    message.success(`空章节清理完成：${res.removed_count} 个已移除`)
+    await handleRunLint()
+  } catch (e) {
+    message.error('空章节清理失败')
+  } finally {
+    const rest = new Set(repairingSlugs.value)
+    rest.delete(slug)
+    repairingSlugs.value = rest
+  }
+}
+
+/** P0-fix: 一键修复——死链移除 + 过期重编译 + 空章节清理 */
+async function handleOneClickFix() {
+  oneClickFixing.value = true
+  try {
+    // 1. 死链修复
+    const dl = await fixDeadlinks('', 'remove_link', false)
+    message.success(`一键修复 1/3：死链移除 ${dl.fixed_count} 处`)
+    // 2. 过期页重编译
+    const st = await recompileStale(true)
+    message.success(`一键修复 2/3：过期页重编译 ${st.total_recompiled} 页`)
+    // 3. 空章节清理（遍历有 empty_section 问题的页面）
+    if (lintReport.value) {
+      const emptySlugs = [
+        ...new Set(
+          lintReport.value.issues
+            .filter((i) => i.type === 'empty_section')
+            .map((i) => i.slug),
+        ),
+      ]
+      let cleaned = 0
+      for (const slug of emptySlugs) {
+        try {
+          const r = await repairEmptySection(slug, false)
+          cleaned += r.removed_count || 0
+        } catch { /* skip */ }
+      }
+      message.success(`一键修复 3/3：空章节清理 ${cleaned} 个`)
+    }
+    await handleRunLint()
+  } catch (e) {
+    message.error('一键修复失败')
+  } finally {
+    oneClickFixing.value = false
   }
 }
 
@@ -372,10 +512,21 @@ onMounted(() => {
         <div class="tab-content">
           <NCard size="small" class="action-card">
             <NSpace align="center" justify="space-between">
-              <NButton type="primary" :loading="lintLoading" @click="handleRunLint">
-                运行检查
-              </NButton>
-              <span class="hint-text">点击按钮运行 Wiki 健康检查</span>
+              <NSpace>
+                <NButton type="primary" :loading="lintLoading" @click="handleRunLint">
+                  运行检查
+                </NButton>
+                <!-- P0-fix: 一键修复（死链移除 + 过期重编译 + 空章节清理） -->
+                <NButton
+                  type="success"
+                  :loading="oneClickFixing"
+                  :disabled="lintLoading || oneClickFixing || !lintReport"
+                  @click="handleOneClickFix"
+                >
+                  一键修复
+                </NButton>
+              </NSpace>
+              <span class="hint-text">点击按钮运行 Wiki 健康检查；一键修复自动处理死链/过期/空章节</span>
             </NSpace>
           </NCard>
 

@@ -229,6 +229,19 @@ export function recompileStale(pushReview = true) {
   })
 }
 
+// P0-fix: 单项修复能力
+export function fixDeadlinks(slug = '', mode = 'remove_link', dryRun = false) {
+  return api.post<unknown, any>('/llm-wiki/maintenance/fix-deadlinks', {
+    slug, mode, dry_run: dryRun,
+  })
+}
+
+export function repairEmptySection(slug: string, dryRun = false) {
+  return api.post<unknown, any>('/llm-wiki/repair/empty-section', {
+    slug, dry_run: dryRun,
+  })
+}
+
 // 单文档编译为 Wiki（全流水线：解析 → 抽取 → LLM 编译 wiki 页面）
 export function recompileDocument(docId: string, force = true) {
   return api.post<unknown, any>(`/llm-wiki/recompile/${docId}`, null, {
