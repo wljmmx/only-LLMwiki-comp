@@ -65,7 +65,8 @@ async function fetchTrace() {
   loading.value = true
   traceData.value = null
   try {
-    traceData.value = await getCompileTrace(id, true)
+    // P0-fix: 查看追踪不触发重编译（force=false），重编译由"重处理"按钮单独触发
+    traceData.value = await getCompileTrace(id, false)
   } catch (e: any) {
     message.error(e?.response?.data?.detail || e?.message || '获取管道追踪失败')
   } finally {

@@ -271,23 +271,16 @@ async def llm_wiki_compile_trace(doc_id: str, force: bool = False) -> dict:
     compiler = get_wiki_compiler()
     if force:
         result = await compiler.compile_raw_to_wiki(doc_id, force=True)
-    else:
-        # 尝试获取已有编译结果；若无则触发编译
-        result = await compiler.compile_raw_to_wiki(doc_id, force=False)
-
-    pt = result.pipeline_trace
-    if pt is None:
-        return {
-            "doc_id": doc_id,
-            "available": False,
-            "message": "该文档无管道追踪数据（可能未使用结构化编译或编译失败）",
-        }
-
-    return {
-        "doc_id": pt.doc_id,
-        "doc_title": pt.doc_title,
-        "available": True,
-        "summary": {
+        pt = result.pipeline_trace
+        if pt is None:
+            return {
+                "doc_id": doc_id,
+                "available": False,
+                "message": "该文档无管道追踪数据（可能未使用结构化编译或编译失败）",
+            }
+        trace_payload = {
+            "doc_id": pt.doc_id,
+            "doc_title": pt.doc_title,
             "duration_ms": pt.duration_ms,
             "total_sections": pt.total_sections,
             "total_raw_chars": pt.total_raw_chars,
@@ -295,22 +288,59 @@ async def llm_wiki_compile_trace(doc_id: str, force: bool = False) -> dict:
             "sections_with_children": pt.sections_with_children,
             "llm_success_count": pt.llm_success_count,
             "llm_fail_count": pt.llm_fail_count,
-        },
-        "sections": [
-            {
-                "title": s.title,
-                "level": s.level,
-                "slug": s.slug,
-                "raw_content": s.raw_content,
-                "raw_chars": s.raw_chars,
-                "compiled_content": s.compiled_content,
-                "compiled_chars": s.compiled_chars,
-                "llm_success": s.llm_success,
-                "processing_time_ms": s.processing_time_ms,
-                "children_count": s.children_count,
+            "sections": [
+                {
+                    "title": s.title,
+                    "level": s.level,
+                    "slug": s.slug,
+                    "raw_content": s.raw_content,
+                    "raw_chars": s.raw_chars,
+                    "compiled_content": s.compiled_content,
+                    "compiled_chars": s.compiled_chars,
+                    "llm_success": s.llm_success,
+                    "processing_time_ms": s.processing_time_ms,
+                    "children_count": s.children_count,
+                }
+                for s in pt.sections
+            ],
+        }
+    else:
+        # P0-fix: 直接读取持久化 trace（零编译调用，避免查看时触发重编译超时）
+        import json as _json
+        from pathlib import Path as _P
+
+        trace_file = (
+            _P(__file__).parent.parent.parent / "data" / "pipeline_traces" / f"{doc_id}.json"
+        )
+        if not trace_file.exists():
+            return {
+                "doc_id": doc_id,
+                "available": False,
+                "message": "该文档无管道追踪数据（可能未编译或编译未记录追踪）",
             }
-            for s in pt.sections
-        ],
+        try:
+            trace_payload = _json.loads(trace_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return {
+                "doc_id": doc_id,
+                "available": False,
+                "message": "管道追踪数据损坏",
+            }
+
+    return {
+        "doc_id": trace_payload["doc_id"],
+        "doc_title": trace_payload.get("doc_title", doc_id),
+        "available": True,
+        "summary": {
+            "duration_ms": trace_payload.get("duration_ms", 0),
+            "total_sections": trace_payload.get("total_sections", 0),
+            "total_raw_chars": trace_payload.get("total_raw_chars", 0),
+            "total_compiled_chars": trace_payload.get("total_compiled_chars", 0),
+            "sections_with_children": trace_payload.get("sections_with_children", 0),
+            "llm_success_count": trace_payload.get("llm_success_count", 0),
+            "llm_fail_count": trace_payload.get("llm_fail_count", 0),
+        },
+        "sections": trace_payload.get("sections", []),
     }
 
 

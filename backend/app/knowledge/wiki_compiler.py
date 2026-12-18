@@ -26,6 +26,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -1691,6 +1692,48 @@ class WikiCompiler:
                 "errors": len(result.errors),
                 "slugs": list(result.slugs),
             })
+            # P0-fix: 持久化管道追踪（供管道追踪页直接读取，无需重编译）
+            try:
+                import json as _json
+
+                trace_sections = []
+                for cp in compiled_paragraphs:
+                    if not isinstance(cp, dict):
+                        continue
+                    raw = cp.get("raw_content", "") or ""
+                    compiled = cp.get("compiled_content", "") or ""
+                    trace_sections.append({
+                        "title": cp.get("section", "") or f"段落-{cp.get('para_index', '?')}",
+                        "level": 2,
+                        "slug": "",
+                        "raw_content": raw,
+                        "raw_chars": len(raw),
+                        "compiled_content": compiled,
+                        "compiled_chars": len(compiled),
+                        "llm_success": not cp.get("llm_error"),
+                        "processing_time_ms": cp.get("processing_time_ms", 0),
+                        "children_count": 0,
+                    })
+                trace_data = {
+                    "doc_id": doc_id,
+                    "doc_title": meta.get("title") or doc_id,
+                    "duration_ms": int((time.monotonic() - _t_compile_start) * 1000),
+                    "total_sections": len(trace_sections),
+                    "total_raw_chars": sum(s["raw_chars"] for s in trace_sections),
+                    "total_compiled_chars": sum(s["compiled_chars"] for s in trace_sections),
+                    "llm_success_count": sum(1 for s in trace_sections if s["llm_success"]),
+                    "llm_fail_count": sum(1 for s in trace_sections if not s["llm_success"]),
+                    "sections": trace_sections,
+                }
+                _trace_dir = Path(__file__).parent.parent.parent / "data" / "pipeline_traces"
+                _trace_dir.mkdir(parents=True, exist_ok=True)
+                (_trace_dir / f"{doc_id}.json").write_text(
+                    _json.dumps(trace_data, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("pipeline_trace_persist_failed", doc_id=doc_id)
+
             # 流水线追踪完成
             _finish_run("done")
             # 清理暂停状态
