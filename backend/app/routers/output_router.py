@@ -37,6 +37,8 @@ class GenerateRequest(BaseModel):
     output_format: str = Field("markdown", description="输出格式: markdown | docx | html")
     # P0-fix: 组织逻辑（template=按模板章节 / topic=按主题聚合 / structure=按文档结构）
     organize_by: str = Field("template", description="组织逻辑: template | topic | structure")
+    # P0-fix: 输出目录（空则默认 data/output）
+    output_dir: str = Field("", description="输出目录（可指定生成路径，空则用默认）")
 
 
 class PreviewRequest(BaseModel):
@@ -150,6 +152,8 @@ async def output_generate(body: GenerateRequest) -> dict:
         use_llm=body.use_llm and llm_call is not None,
         # P0-fix: 组织逻辑传入生成器
         organize_by=body.organize_by,
+        # P0-fix: 输出目录可指定
+        output_dir=body.output_dir,
     )
 
     if not result.success:

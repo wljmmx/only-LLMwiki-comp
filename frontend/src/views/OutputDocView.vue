@@ -27,6 +27,7 @@ const selectedTemplate = ref<string | null>(null)
 const outputFormat = ref<'markdown' | 'docx' | 'html'>('markdown')
 const organizeBy = ref<'template' | 'topic' | 'structure'>('template')
 const customTitle = ref('')
+const outputDir = ref('')  // P0-fix: 输出目录（可指定生成路径）
 
 // ── 3. 预览 ──
 const showStructurePreview = ref(false)
@@ -167,6 +168,7 @@ async function generateDocument() {
         output_format: outputFormat.value,
         organize_by: organizeBy.value,
         custom_title: customTitle.value || undefined,
+        output_dir: outputDir.value || undefined,
       }),
     })
     if (resp.ok) {
@@ -337,6 +339,11 @@ onMounted(() => {
           <n-input
             v-model:value="customTitle"
             placeholder="自定义标题（可选，留空则自动生成）"
+            clearable
+          />
+          <n-input
+            v-model:value="outputDir"
+            placeholder="输出目录（可选，如 D:/docs/输出，留空则用默认 data/output）"
             clearable
           />
           <n-space>

@@ -113,6 +113,9 @@ class DocumentGenerator:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._llm_call = llm_call
+        # P0-fix: 生成记录（全局，doc_id → 元数据），供列表展示标题/模板
+        # 记录独立于输出目录——指定目录生成的文档同样出现在列表
+        self._records_path = Path("data/output/_records.json")
 
     async def generate(
         self,
@@ -124,6 +127,7 @@ class DocumentGenerator:
         use_llm: bool = True,
         max_pages: int = 50,
         organize_by: str = "template",
+        output_dir: str = "",
     ) -> GenerateResult:
         """生成标准化输出文档
 
@@ -135,10 +139,15 @@ class DocumentGenerator:
             use_llm: 是否使用 LLM
             max_pages: 最大 Wiki 页面数（防止 token 溢出）
             organize_by: 组织逻辑（template=按模板章节 / topic=按主题聚合 / structure=按文档结构）
+            output_dir: 输出目录（空则用默认 data/output）
 
         Returns:
             GenerateResult
         """
+        # P0-fix: 输出目录可指定（生成到用户指定路径）
+        save_dir = Path(output_dir) if output_dir else self.output_dir
+        save_dir.mkdir(parents=True, exist_ok=True)
+
         # 1. 加载模板
         template = load_template(template_id)
         if template is None:
@@ -196,10 +205,21 @@ class DocumentGenerator:
             f'{template_id}:{title}:{now}'.encode()
         ).hexdigest()[:12]
 
-        # 9. 保存到文件
-        file_path = str(self.output_dir / f'{doc_id}.md')
+        # 9. 保存到文件（P0-fix: 用指定输出目录）
+        file_path = str(save_dir / f'{doc_id}.md')
         with open(file_path, 'w', encoding='utf-8') as f:
             f.write(content)
+
+        # P0-fix: 保存生成记录（供列表展示标题/模板）
+        self._save_record({
+            'doc_id': doc_id,
+            'title': title,
+            'template_id': template_id,
+            'template_name': template.name,
+            'generated_at': now,
+            'output_dir': str(save_dir),
+            'char_count': len(content),
+        })
 
         # 10. 统计
         stats = {
@@ -514,25 +534,53 @@ class DocumentGenerator:
             response = response[:-3]
         return response.strip()
 
+    def _save_record(self, record: dict) -> None:
+        """保存生成记录到 records.json（P0-fix: 列表展示标题/模板）"""
+        import json
+
+        records: dict[str, dict] = {}
+        try:
+            if self._records_path.exists():
+                records = json.loads(self._records_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            records = {}
+        records[record["doc_id"]] = record
+        try:
+            self._records_path.write_text(
+                json.dumps(records, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
     def list_generated(self) -> list[dict]:
-        """列出已生成的文档"""
+        """列出已生成的文档（P0-fix: 从全局记录读取，含标题/模板，覆盖所有输出目录）"""
+        import json
+
+        # 读取全局生成记录
+        records: dict[str, dict] = {}
+        try:
+            if self._records_path.exists():
+                records = json.loads(self._records_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            records = {}
+
         docs: list[dict] = []
-        if not self.output_dir.exists():
-            return docs
-        for f in sorted(
-            self.output_dir.glob('*.md'),
-            key=lambda x: x.stat().st_mtime,
-            reverse=True,
-        ):
-            stat = f.stat()
+        for doc_id, rec in records.items():
+            file_path = Path(rec.get("output_dir", str(self.output_dir))) / f"{doc_id}.md"
+            if not file_path.exists():
+                continue  # 文件已删除则不列出
             docs.append({
-                'doc_id': f.stem,
-                'file_name': f.name,
-                'size': stat.st_size,
-                'generated_at': datetime.fromtimestamp(
-                    stat.st_mtime, tz=timezone.utc,
-                ).isoformat(),
+                'doc_id': doc_id,
+                'file_name': file_path.name,
+                'title': rec.get('title', doc_id),
+                'template_name': rec.get('template_name', ''),
+                'size': file_path.stat().st_size,
+                'generated_at': rec.get('generated_at', ''),
+                'output_dir': rec.get('output_dir', str(self.output_dir)),
             })
+        # 按生成时间倒序
+        docs.sort(key=lambda d: d['generated_at'], reverse=True)
         return docs
 
     def get_document(self, doc_id: str) -> GeneratedDocument | None:
