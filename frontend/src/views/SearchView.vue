@@ -15,10 +15,12 @@ const results = ref<SearchResult[]>([])
 const total = ref(0)
 const suggestions = ref<SearchSuggestions | null>(null)
 
-// P0-fix: 智能问答式搜索状态
+// P0-fix: 智能摘要（可选辅助，点击展开）——与 Wiki Q&A 区分：
+// /search 主体是检索列表，/wiki-query 主体是多轮问答
 const askLoading = ref(false)
 const askResult = ref<AskResponse | null>(null)
 const askError = ref('')
+const showAskAnswer = ref(false)  // 默认折叠，用户点击"生成智能摘要"才展开
 
 async function handleSearch() {
   if (!query.value.trim()) return
@@ -27,6 +29,7 @@ async function handleSearch() {
   suggestions.value = null
   askResult.value = null
   askError.value = ''
+  showAskAnswer.value = false
   searchKnowledge(query.value.trim())
     .then((res: SearchResponse) => {
       results.value = res.results
@@ -41,15 +44,19 @@ async function handleSearch() {
     .finally(() => {
       loading.value = false
     })
-  // P0-fix: 同时发起智能问答（LLM 基于 wiki 总结输出）
+}
+
+/** P0-fix: 用户主动点击才生成智能摘要（避免与 Wiki Q&A 重复） */
+async function handleAskAnswer() {
+  if (askLoading.value || askResult.value) return
   askLoading.value = true
+  showAskAnswer.value = true
   askSearch(query.value.trim())
     .then((res: AskResponse) => {
       askResult.value = res
     })
     .catch((e: any) => {
-      askError.value = e?.response?.data?.detail || e?.message || '智能问答失败'
-      askResult.value = null
+      askError.value = e?.response?.data?.detail || e?.message || '智能摘要失败'
     })
     .finally(() => {
       askLoading.value = false
@@ -78,7 +85,6 @@ function handleResultClick(item: SearchResult): void {
   router.push('/documents')
 }
 
-// 来源引用点击 → 跳转 wiki 页面
 function handleSourceClick(slug: string) {
   router.push({ path: '/wiki', query: { slug } })
 }
@@ -92,17 +98,39 @@ function handleSourceClick(slug: string) {
       @search="handleSearch"
     />
 
-    <!-- P0-fix: 智能问答区（LLM 基于 wiki 格式化内容总结输出） -->
-    <div v-if="searched" class="ask-section">
+    <!-- P0-fix: 智能摘要（可选辅助，默认折叠——与 Wiki Q&A 功能区分） -->
+    <div v-if="searched && !askResult && !askLoading" class="ask-toggle">
+      <NButton
+        size="small"
+        quaternary
+        :disabled="askLoading"
+        @click="handleAskAnswer"
+      >
+        <template #icon>
+          <AppIcon name="wiki-query" :size="16" />
+        </template>
+        {{ askLoading ? '生成中…' : '生成智能摘要（LLM 总结）' }}
+      </NButton>
+    </div>
+
+    <div v-if="showAskAnswer" class="ask-section">
       <div v-if="askLoading" class="ask-loading">
         <n-spin size="medium" />
-        <span class="ask-loading-text">正在基于知识库生成总结答案…</span>
+        <span class="ask-loading-text">正在基于知识库生成智能摘要…</span>
       </div>
 
       <div v-else-if="askResult" class="ask-answer">
         <div class="ask-header">
           <AppIcon name="wiki-query" :size="18" />
-          <span class="ask-title">智能答案</span>
+          <span class="ask-title">智能摘要</span>
+          <NButton
+            size="tiny"
+            quaternary
+            class="ask-close"
+            @click="showAskAnswer = false"
+          >
+            收起
+          </NButton>
         </div>
         <div class="ask-body" v-html="askResult.answer"></div>
         <div v-if="askResult.sources.length" class="ask-sources">
@@ -125,7 +153,7 @@ function handleSourceClick(slug: string) {
       <n-alert v-else-if="askError" type="warning" :title="askError" :bordered="false" />
     </div>
 
-    <!-- 原始检索结果 -->
+    <!-- 主体：检索结果列表 -->
     <SearchResults
       :loading="loading"
       :searched="searched"
@@ -146,7 +174,14 @@ function handleSourceClick(slug: string) {
   margin: 0 auto;
 }
 
-/* 智能问答区 */
+/* P0-fix: 智能摘要开关（可选辅助） */
+.ask-toggle {
+  margin-bottom: 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 智能摘要区 */
 .ask-section {
   margin-bottom: 20px;
 }
@@ -185,6 +220,10 @@ function handleSourceClick(slug: string) {
   font-size: 15px;
   font-weight: 600;
   color: var(--n-text-color-1, #1f2937);
+}
+
+.ask-close {
+  margin-left: auto;
 }
 
 .ask-body {

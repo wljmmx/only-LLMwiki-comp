@@ -9,6 +9,7 @@
 - 转换质量检查（标题识别率、段落完整性）
 - 编号标题修复（将 "1.1 标题" 转换为 Markdown 标题）
 - 空行规范化（确保段落分隔正确）
+- Office 文档内嵌图片提取（修复 markitdown data URI 截断问题）
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ import asyncio
 import hashlib
 import os
 import re
+import zipfile
+from pathlib import Path
 from typing import Callable
 
 from markitdown import MarkItDown
@@ -27,6 +30,97 @@ from app.parsers.markdown_parser import MarkdownParser
 # 单例复用
 _md_converter = MarkItDown()
 _md_parser = MarkdownParser()
+
+# Office 文档内嵌图片的 zip 内部路径前缀（docx/pptx/xlsx）
+_OFFICE_MEDIA_PREFIXES = ("word/media/", "ppt/media/", "xl/media/", "xl/intl/media/")
+
+# 数据根目录（backend/data）
+_DATA_DIR = Path(__file__).parent.parent.parent / "data"
+
+
+def _natural_key(name: str) -> list:
+    """自然排序键：image1 < image2 < ... < image10（避免字典序 image10 < image2）"""
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name)]
+
+
+def _extract_office_images(md_text: str, source_path: str, doc_id: str) -> str:
+    """提取 Office 文档内嵌图片，替换 markitdown 的 data URI 截断占位符
+
+    背景：markitdown 的 markdownify 默认截断 data URI
+    （`data:image/png;base64...`），图片字节数据在转换阶段即丢失，
+    导致 DOCX 中的截图无法进入 wiki。此处直接从源文件 zip 提取
+    media 图片落地为文件，并将 markdown 占位符替换为真实路径引用。
+
+    Args:
+        md_text: markitdown 转换后的 markdown
+        source_path: 原始 Office 文件路径
+        doc_id: 文档 ID（用于落地目录隔离）
+
+    Returns:
+        替换图片引用后的 markdown（无法提取时原样返回）
+    """
+    # 无截断占位符则无需处理
+    if "data:image/" not in md_text:
+        return md_text
+
+    try:
+        with zipfile.ZipFile(source_path) as zf:
+            media_names = [
+                n
+                for n in zf.namelist()
+                if any(n.startswith(p) for p in _OFFICE_MEDIA_PREFIXES)
+                and not n.endswith("/")
+            ]
+    except (zipfile.BadZipFile, OSError):
+        return md_text
+
+    if not media_names:
+        return md_text
+
+    # 按自然排序（image1, image2, ..., image10）
+    media_names.sort(key=_natural_key)
+
+    # 落地目录：data/uploads/media/{doc_id}/
+    media_dir = _DATA_DIR / "uploads" / "media" / doc_id
+    try:
+        media_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return md_text
+
+    # 提取图片字节（一次性读入，替换时按序写盘）
+    image_blobs: list[tuple[str, bytes]] = []
+    try:
+        with zipfile.ZipFile(source_path) as zf:
+            for name in media_names:
+                image_blobs.append((name, zf.read(name)))
+    except (zipfile.BadZipFile, OSError):
+        return md_text
+
+    counter = 0
+
+    def _replace_placeholder(m: re.Match) -> str:
+        nonlocal counter
+        # 占位符多于实际图片时保留原文
+        if counter >= len(image_blobs):
+            return m.group(0)
+        zip_name, blob = image_blobs[counter]
+        counter += 1
+        ext = Path(zip_name).suffix.lstrip(".").lower() or "png"
+        if ext not in {"png", "jpg", "jpeg", "gif", "svg", "bmp", "webp"}:
+            ext = "png"
+        filename = f"image_{counter:03d}.{ext}"
+        try:
+            (media_dir / filename).write_bytes(blob)
+        except OSError:
+            return m.group(0)
+        return f"![](media/{doc_id}/{filename})"
+
+    # 匹配截断后的 data URI 图片引用：![alt](data:image/xxx;base64...)
+    return re.sub(
+        r"!\[[^\]]*\]\(data:image/[^)]*?\)",
+        _replace_placeholder,
+        md_text,
+    )
 
 
 class MarkItDownAdapter:
@@ -43,6 +137,9 @@ class MarkItDownAdapter:
 
         result = self._md_converter.convert(path)
         md_text = result.text_content
+
+        # 修复 markitdown data URI 截断：提取 Office 文档内嵌图片落地
+        md_text = _extract_office_images(md_text, path, doc_id)
 
         md_text = self._fix_markdown_quality(md_text)
 

@@ -232,3 +232,61 @@ async def reindex_document(doc_id: str) -> dict:
         }
     except Exception as e:
         raise HTTPException(500, f"重新索引失败: {e}")
+
+
+@router.post("/search/reindex-all", dependencies=[Depends(require_role("admin"))])
+async def reindex_all() -> dict:
+    """重建全部搜索索引：原始文档 + 所有 wiki 页面（admin 手动触发）
+
+    用于修复历史数据（如 wiki 页面未完整索引、索引损坏等）。
+    """
+    from app.knowledge.wiki_index import list_wiki_pages
+    from app.storage.version_control import get_version_control
+
+    engine = get_search_engine()
+    store = get_document_store()
+    vc = get_version_control()
+
+    # 1. 重建原始文档索引
+    docs = store.list(limit=100000)
+    doc_count = 0
+    for doc in docs:
+        try:
+            doc_id = doc["doc_id"]
+            fmt = doc["format"]
+            parser = get_parser(fmt)
+            parsed = parser.parse(doc["stored_path"], doc_id)
+            content_text = " ".join(e.content for e in parsed.elements if e.content)
+            engine.index_document(doc_id, parsed.title, content_text, fmt)
+            doc_count += 1
+        except Exception:  # noqa: BLE001
+            continue
+
+    # 2. 索引全部 wiki 页面
+    wiki_count = 0
+    for page in list_wiki_pages(limit=10000):
+        try:
+            page_md = vc.get_latest(f"wiki:{page['slug']}")
+            if not page_md:
+                continue
+            content = page_md["content"]
+            fm_end = content.find("\n---\n", 4)
+            body = content[fm_end + 5 :] if fm_end > 0 else content
+            engine.index_document(
+                doc_id=f"wiki:{page['slug']}",
+                title=page_md["title"],
+                content=body[:50000],
+                fmt="wiki",
+            )
+            wiki_count += 1
+        except Exception:  # noqa: BLE001
+            continue
+
+    stats = engine.get_stats()
+    return {
+        "reindexed": True,
+        "documents_indexed": doc_count,
+        "wiki_pages_indexed": wiki_count,
+        "total_indexed": stats["indexed_docs"],
+        "vectorized_docs": stats["vectorized_docs"],
+    }

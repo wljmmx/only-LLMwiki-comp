@@ -124,7 +124,7 @@ class TextCleaner:
         r'^(\d+(?:\.\d+)*)\s{2,}(.+)$', re.MULTILINE,
     )
     # Word 加粗/下划线转义后的残余标记
-    _WORD_STYLE_RESIDUE = re.compile(r'[\*_]{1,3}([^\*_]+)[\*_]{1,3}')
+    _WORD_STYLE_RESIDUE = re.compile(r'[\*_]{1,3}([^\*_\n]+)[\*_]{1,3}')
 
     # ── 段落语义分类关键词 ──
     PARAGRAPH_CLASSIFIERS: dict[str, list[str]] = {
@@ -401,6 +401,10 @@ class TextCleaner:
             nonlocal seq
             alt = m.group(1) or '图片'
             path = m.group(2)
+            # 已落地的提取图片（media/ 前缀，由 Office 文档图片提取生成）
+            # 保留原文引用，供 wiki 页面 markdown 渲染直接使用
+            if path.startswith("media/"):
+                return m.group(0)
             ref_id = f'img_{seq:03d}'
             refs.append({
                 'ref_id': ref_id,
@@ -497,7 +501,13 @@ class TextCleaner:
 
         # 4. 样式残留：**text** / __text__ → text（保留加粗/下划线标记的内容）
         #    注意：仅在非标题行、非代码块行处理（避免破坏 Markdown 语法）
-        text = self._WORD_STYLE_RESIDUE.sub(r'\1', text)
+        #    P0-fix: 按行处理，且含 media/ 图片引用的行跳过——
+        #    避免样式残留正则误伤已落地的图片文件名（如 image_014.png)![](media/...image_015.png)）
+        lines = text.split("\n")
+        for i, line in enumerate(lines):
+            if "media/" not in line:
+                lines[i] = self._WORD_STYLE_RESIDUE.sub(r'\1', line)
+        text = "\n".join(lines)
 
         return text
 

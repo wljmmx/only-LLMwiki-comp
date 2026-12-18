@@ -1549,9 +1549,36 @@ class WikiCompiler:
             if result.pages_created + result.pages_updated > 0:
                 try:
                     from app.search.search_engine import get_search_engine
+
                     se = get_search_engine()
                     se.rebuild_index()
-                    logger.info("search_index_rebuilt", pages=result.pages_created + result.pages_updated)
+                    # P0-fix: 将全部 wiki 页面内容索引到搜索引擎
+                    # （搜索应能命中所有 wiki 页面，而非仅本次编译的页面或仅原始文档；
+                    #  历史编译的页面同样需要可检索，避免"旧页面搜不到"）
+                    pages = list_wiki_pages(limit=10000)
+                    indexed = 0
+                    for page in pages:
+                        try:
+                            page_md = self.vc.get_latest(f"wiki:{page['slug']}")
+                            if page_md:
+                                content = page_md["content"]
+                                # 提取正文（去 frontmatter）
+                                fm_end = content.find("\n---\n", 4)
+                                body = content[fm_end + 5 :] if fm_end > 0 else content
+                                se.index_document(
+                                    doc_id=f"wiki:{page['slug']}",
+                                    title=page_md["title"],
+                                    content=body[:50000],
+                                    fmt="wiki",
+                                )
+                                indexed += 1
+                        except Exception:  # noqa: BLE001
+                            pass
+                    logger.info(
+                        "search_index_rebuilt",
+                        wiki_pages_indexed=indexed,
+                        wiki_pages_total=len(pages),
+                    )
                 except Exception as e:
                     logger.warning("search_index_rebuild_failed", error=str(e))
 

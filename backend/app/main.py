@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import traceback
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator
 
 import structlog
@@ -369,6 +370,17 @@ app.include_router(oidc_router)
 app.include_router(saml_router)
 app.include_router(ldap_router)
 app.include_router(setup_router)
+
+# 静态文件：文档提取的图片附件（/media/{doc_id}/image_NNN.png）
+# 供 wiki 页面 markdown 中的相对图片引用渲染使用
+try:
+    from fastapi.staticfiles import StaticFiles
+
+    _MEDIA_DIR = Path(__file__).parent.parent / "data" / "uploads" / "media"
+    _MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    app.mount("/media", StaticFiles(directory=str(_MEDIA_DIR)), name="media")
+except Exception as _e:  # noqa: BLE001
+    logger.warning(f"media 静态目录挂载失败: {_e}")
 
 
 # ────────── 审计日志查询端点（admin 权限） ──────────

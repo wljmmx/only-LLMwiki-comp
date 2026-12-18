@@ -20,11 +20,13 @@ const emit = defineEmits<{
   'go-to-documents': []
 }>()
 
-function formatScore(score: number): string {
+function formatScore(score: number | undefined): string {
+  if (score == null || Number.isNaN(score)) return '0%'
   return (score * 100).toFixed(1) + '%'
 }
 
-function getScoreType(score: number): 'success' | 'info' | 'warning' | 'default' {
+function getScoreType(score: number | undefined): 'success' | 'info' | 'warning' | 'default' {
+  if (score == null || Number.isNaN(score)) return 'default'
   if (score >= 0.8) return 'success'
   if (score >= 0.5) return 'info'
   if (score >= 0.3) return 'warning'
@@ -91,9 +93,9 @@ function handleResultClick(item: SearchResult): void {
         >
           <div class="card-header">
             <span class="result-title">{{ item.title }}</span>
-            <NTag :type="getScoreType(item.score)" size="small">
-              匹配度 {{ formatScore(item.score) }}
-            </NTag>
+          <NTag :type="getScoreType(item.combined_score ?? item.score)" size="small">
+            匹配度 {{ formatScore(item.combined_score ?? item.score) }}
+          </NTag>
           </div>
           <p class="result-snippet" v-html="highlightSnippet(item.snippet, query)"></p>
           <div class="card-footer">

@@ -31,6 +31,11 @@ export default defineConfig({
         // S15-5：支持 WebSocket 协作端点（/api/realtime/collab/{slug}）
         ws: true,
       },
+      // 文档提取的图片附件（/media/{doc_id}/image_NNN.png）
+      '/media': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
     },
   },
 })
