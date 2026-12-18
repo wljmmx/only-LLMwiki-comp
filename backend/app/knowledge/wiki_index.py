@@ -11,10 +11,12 @@ S12-4 分片支持：当 wiki 规模 > SHARD_THRESHOLD 时自动按类型拆分�
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
+from pathlib import Path
 
 import structlog
 import yaml
@@ -132,6 +134,9 @@ def list_wiki_pages(limit: int = 500) -> list[dict]:
                 "created_at": str(meta.get("created_at") or r["created_at"]),
                 "updated_at": str(meta.get("updated_at") or r["created_at"]),
                 "review_status": meta.get("review_status", "auto"),
+                # P0-fix: 层级字段（主题树按文档分组 + 文档内嵌套）
+                "doc_title": meta.get("doc_title", ""),
+                "parent_slug": meta.get("parent_slug", ""),
             }
         )
 
@@ -537,6 +542,57 @@ def get_index() -> dict | None:
     if not latest:
         return None
     return latest
+
+
+# ── 主题聚类映射（LLM 语义归类结果缓存）──
+# P0-fix: 主题树按语义聚合而非字面关键词匹配——
+# LLM 读取页面内容后把散落在不同文档的相同知识归入同一主题，
+# 映射存于 topic_clusters 表，topic-tree 端点按映射渲染。
+
+_TC_DB_PATH = Path(__file__).parent.parent.parent / "data" / "topic_clusters.db"
+
+
+def _tc_conn():
+    conn = sqlite3.connect(str(_TC_DB_PATH))
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS topic_clusters (
+            slug TEXT PRIMARY KEY,
+            topic TEXT NOT NULL,
+            page_type TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    return conn
+
+
+def save_topic_clusters(mapping: dict[str, dict]) -> int:
+    """保存 LLM 主题归类映射 {slug: {topic, page_type}}"""
+    conn = _tc_conn()
+    now = datetime.now(timezone.utc).isoformat()
+    for slug, info in mapping.items():
+        conn.execute(
+            "INSERT OR REPLACE INTO topic_clusters (slug, topic, page_type, updated_at) "
+            "VALUES (?, ?, ?, ?)",
+            (slug, info.get("topic", "其他"), info.get("page_type", ""), now),
+        )
+    conn.commit()
+    count = conn.execute("SELECT COUNT(*) FROM topic_clusters").fetchone()[0]
+    conn.close()
+    return count
+
+
+def load_topic_clusters() -> dict[str, dict]:
+    """读取主题归类映射（slug → {topic, page_type}）"""
+    try:
+        conn = _tc_conn()
+        rows = conn.execute("SELECT slug, topic, page_type FROM topic_clusters").fetchall()
+        conn.close()
+        return {r[0]: {"topic": r[1], "page_type": r[2]} for r in rows}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 # 全局单例不需要，所有方法都是无状态的模块函数

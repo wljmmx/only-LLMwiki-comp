@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import structlog
@@ -61,7 +62,11 @@ from app.knowledge import (
     unignore_issue,
     update_backlinks,
 )
-from app.knowledge.wiki_index import invalidate_pages_cache
+from app.knowledge.wiki_index import (
+    invalidate_pages_cache,
+    load_topic_clusters,
+    save_topic_clusters,
+)
 from app.parsers import supported_formats
 from app.routers.parsers_router import EXT_FMT_MAP
 from app.storage import get_document_store, get_version_control
@@ -649,59 +654,193 @@ _ROLE_ORDER = {"service": 0, "concept": 1, "runbook": 2, "incident": 3, "entity"
 
 @router.get("/llm-wiki/topic-tree", dependencies=[Depends(verify_token)])
 async def llm_wiki_topic_tree() -> dict:
-    """按主题聚类的 wiki 树（P0-fix: 体系化组织）
+    """语义聚合的 wiki 树（P0-fix v2）
 
-    将相关页面按系统/领域归为一组，组内按逻辑角色排列：
-    服务 → 概念 → 操作流程 → 故障 → 实体
-
-    未匹配任何主题的页面归入"其他"组。
+    组织原则（用户要求）：
+    - 按知识内容语义聚合——散落在不同文档的相同知识归入同一主题
+    - 文档自身结构仅作参考，不作为组织骨架（不按文档分组、不信任章节层级）
+    - 主题归属优先取 LLM 语义归类映射（topic_clusters 表），
+      未映射页面降级为关键词匹配
+    - 组内按逻辑角色排序：服务 → 概念 → 操作 → 故障 → 实体
     """
     pages = list_wiki_pages(limit=500)
     # 排除 index 页面
     content_pages = [p for p in pages if p.get("type", "") != "index-shard"]
-    # P0-fix: 排除测试残留页面（slug 前缀 test-/ver-/list-）
+    # 排除测试残留页面（slug 前缀 test-/ver-/list-）
     content_pages = [
         p for p in content_pages
         if not re.match(r"^(test-|ver-|list-)", p.get("slug", ""))
     ]
 
-    # 主题聚类
-    topics: dict[str, list[dict]] = {}
+    # LLM 语义归类映射（slug → {topic, page_type}）
+    clusters = load_topic_clusters()
+
+    topics: dict[str, list[dict]] = defaultdict(list)
     assigned: set[str] = set()
 
-    for topic_name, keywords in _TOPIC_PATTERNS:
-        matched: list[dict] = []
-        for p in content_pages:
-            slug = p.get("slug", "")
-            if slug in assigned:
-                continue
-            title = p.get("title", "") or ""
-            # 标题或 slug 命中主题关键词
-            if any(kw.lower() in title.lower() or kw.lower() in slug.lower() for kw in keywords):
-                matched.append(p)
-        if matched:
-            # 组内按逻辑角色排序
-            matched.sort(key=lambda p: _ROLE_ORDER.get(p.get("type", ""), 99))
-            topics[topic_name] = matched
-            assigned.update(p.get("slug", "") for p in matched)
+    # 1. 已映射页面按语义主题归属
+    for p in content_pages:
+        slug = p.get("slug", "")
+        c = clusters.get(slug)
+        if c and c.get("topic"):
+            p["topic"] = c["topic"]
+            # 语义归类同时修正页面类型（文档章节分类可能不准）
+            if c.get("page_type") in VALID_PAGE_TYPES:
+                p["type"] = c["page_type"]
+            topics[c["topic"]].append(p)
+            assigned.add(slug)
 
-    # 未匹配的页面归入"其他"
-    others = [p for p in content_pages if p.get("slug", "") not in assigned]
-    others.sort(key=lambda p: (_ROLE_ORDER.get(p.get("type", ""), 99), p.get("title", "")))
-    if others:
-        topics["其他"] = others
+    # 2. 未映射页面降级为关键词匹配
+    for topic_name, keywords in _TOPIC_PATTERNS:
+        matched = [
+            p for p in content_pages
+            if p.get("slug", "") not in assigned
+            and any(
+                kw.lower() in (p.get("title") or "").lower()
+                or kw.lower() in p.get("slug", "").lower()
+                for kw in keywords
+            )
+        ]
+        for p in matched:
+            p["topic"] = topic_name
+            topics[topic_name].append(p)
+            assigned.add(p.get("slug", ""))
+
+    # 3. 仍未归类的页面 → 其他
+    for p in content_pages:
+        if p.get("slug", "") not in assigned:
+            p["topic"] = "其他"
+            topics["其他"].append(p)
+
+    # 组内按逻辑角色排序（服务 → 概念 → 操作 → 故障 → 实体）
+    for name in topics:
+        topics[name].sort(
+            key=lambda p: (_ROLE_ORDER.get(p.get("type", ""), 99), p.get("title", ""))
+        )
+
+    # 主题展示顺序：按 _TOPIC_PATTERNS 定义顺序，"其他"殿后
+    ordered_names = [n for n, _ in _TOPIC_PATTERNS if n in topics]
+    if "其他" in topics:
+        ordered_names.append("其他")
 
     return {
         "count": len(content_pages),
         "topic_count": len(topics),
+        "clustered_count": len(assigned),
         "topics": [
             {
                 "name": name,
-                "count": len(pages_in_topic),
-                "pages": pages_in_topic,
+                "count": len(topics[name]),
+                "pages": topics[name],
             }
-            for name, pages_in_topic in topics.items()
+            for name in ordered_names
         ],
+    }
+
+
+@router.post("/llm-wiki/topic-tree/recluster", dependencies=[Depends(require_role("admin"))])
+async def llm_wiki_topic_recluster() -> dict:
+    """LLM 语义重新归类所有 wiki 页面（admin）
+
+    读取每个页面的标题 + 正文摘要，让 LLM 判断：
+    - 页面内容属于哪个主题（语义聚合，散落各文档的相同知识归一）
+    - 页面类型是否需要修正（文档章节分类可能不准）
+
+    结果写入 topic_clusters 表，topic-tree 端点按映射渲染。
+    """
+    from app.core.llm import ChatMessage, get_llm_client
+
+    pages = list_wiki_pages(limit=500)
+    content_pages = [
+        p for p in pages
+        if p.get("type", "") != "index-shard"
+        and not re.match(r"^(test-|ver-|list-)", p.get("slug", ""))
+    ]
+
+    if not content_pages:
+        raise HTTPException(400, "没有可归类的 wiki 页面")
+
+    # 主题清单（含关键词描述，供 LLM 理解各主题范围）
+    topic_lines = "\n".join(
+        f"- {name}：关键词 {', '.join(kws[:6])}"
+        for name, kws in _TOPIC_PATTERNS
+    )
+
+    # 页面清单（标题 + 类型 + 正文前 150 字）
+    page_lines = []
+    for i, p in enumerate(content_pages):
+        slug = p.get("slug", "")
+        title = p.get("title", "") or ""
+        ptype = p.get("type", "")
+        # 取正文开头作为语义线索
+        vc = get_version_control()
+        latest = vc.get_latest(f"wiki:{slug}")
+        excerpt = ""
+        if latest:
+            body = latest["content"] or ""
+            if "\n---\n" in body:
+                body = body.split("\n---\n", 1)[1]
+            excerpt = re.sub(r"\s+", " ", body)[:150]
+        page_lines.append(
+            f"{i + 1}. slug={slug} | title={title} | type={ptype} | 摘要={excerpt}"
+        )
+
+    system_prompt = (
+        "你是知识体系整理专家。分析 wiki 页面的内容语义，把每页归入最合适的一个主题，"
+        "并判断页面类型是否需要修正。\n\n"
+        f"可选主题：{topic_lines}\n"
+        "不属于任何主题的页面归入「其他」。\n\n"
+        "输出要求：只输出 JSON 数组，不要任何解释文字。\n"
+        "格式：[{\"slug\": \"页面slug\", \"topic\": \"主题名\", "
+        "\"page_type\": \"entity|concept|incident|runbook|service|host\"}]\n"
+        "page_type 可沿用原类型，也可以修正为更准确的类型。"
+    )
+    user_message = (
+        f"共 {len(content_pages)} 个页面，请逐页归类：\n\n"
+        + "\n".join(page_lines)
+    )
+
+    try:
+        client = get_llm_client()
+        resp = await client.chat(
+            messages=[
+                ChatMessage(role="system", content=system_prompt),
+                ChatMessage(role="user", content=user_message),
+            ],
+            temperature=0.2,
+        )
+        raw = resp.text or ""
+        # 提取 JSON 数组
+        m = re.search(r"\[.*\]", raw, re.DOTALL)
+        if not m:
+            raise HTTPException(502, f"LLM 未返回 JSON：{raw[:200]}")
+        import json as _json
+
+        items = _json.loads(m.group(0))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"LLM 归类失败: {e}") from e
+
+    # 校验并写入映射表
+    mapping: dict[str, dict] = {}
+    valid_topics = {n for n, _ in _TOPIC_PATTERNS} | {"其他"}
+    for item in items:
+        slug = item.get("slug", "")
+        topic = item.get("topic", "其他")
+        if slug and topic in valid_topics:
+            mapping[slug] = {
+                "topic": topic,
+                "page_type": item.get("page_type", "") if item.get("page_type") in VALID_PAGE_TYPES else "",
+            }
+
+    saved = save_topic_clusters(mapping)
+    invalidate_pages_cache()
+    return {
+        "reclustered": True,
+        "total_pages": len(content_pages),
+        "mapped_pages": saved,
+        "topic_count": len({v["topic"] for v in mapping.values()}),
     }
 
 

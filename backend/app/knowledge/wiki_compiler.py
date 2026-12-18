@@ -3410,6 +3410,10 @@ H{level}
                 body_md=body_md,
                 review_status="auto",
                 source_doc_id=source_entry.get("doc_id", ""),
+                # P0-fix: 记录层级关系（父级 slug + 来源文档标题），
+                # 主题树据此按文档分组 + 文档内层级嵌套
+                parent_slug=parent_slug or "",
+                doc_title=(source_entry.get("title") or source_entry.get("filename", ""))[:80],
             )
 
             try:
@@ -4860,6 +4864,9 @@ H{level}
             "sources": page.sources,
             "created_at": now if is_new else None,
             "updated_at": now,
+            # P0-fix: 层级关系（主题树按文档分组 + 文档内嵌套）
+            "parent_slug": page.parent_slug or None,
+            "doc_title": page.doc_title or None,
             # OKF 推荐字段（编译期生成，导出期无需补全）
             "description": extract_description(page.body_md),
             "resource": derive_resource(
@@ -4874,6 +4881,10 @@ H{level}
             meta.pop("description", None)
         if not meta["resource"]:
             meta.pop("resource", None)
+        if not meta["parent_slug"]:
+            meta.pop("parent_slug", None)
+        if not meta["doc_title"]:
+            meta.pop("doc_title", None)
         return meta
 
     @staticmethod

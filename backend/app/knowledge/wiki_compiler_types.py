@@ -95,6 +95,10 @@ class WikiPage:
     review_status: str = "auto"  # auto | review_needed | approved
     source_doc_id: str = ""
     stale_items: list[str] = field(default_factory=list)  # 与已有版本冲突的事实
+    # P0-fix: 层级关系——heading_tree 编译路径记录父级 slug 与来源文档标题，
+    # 供主题树按文档分组 + 文档内层级嵌套（继承文档原有结构，而非字面聚类）
+    parent_slug: str = ""
+    doc_title: str = ""
     # S1: 段落分类标签（层级标签），用于页面标签和内容组织
     paragraph_labels: list[str] = field(default_factory=list)
     # LLM 调用错误信息（用于前端展示和排查）
