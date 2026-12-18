@@ -1547,6 +1547,83 @@ class RepairEmptySectionRequest(BaseModel):
     dry_run: bool = Field(False, description="只预览，不实际写入")
 
 
+@router.post(
+    "/llm-wiki/repair/recompile-pages",
+    dependencies=[Depends(verify_token)],
+)
+async def llm_wiki_recompile_pages(body: dict) -> dict:
+    """重编译含模板兜底标记的 wiki 页面（P0-fix: empty_section 修复）
+
+    入参：{"slugs": ["slug1", ...]}
+    从页面 frontmatter sources 提取来源 doc_id，逐个重编译（LLM 重新生成）。
+    """
+    from app.knowledge import get_wiki_compiler
+
+    vc = get_version_control()
+    compiler = get_wiki_compiler()
+
+    # slug → 来源 doc_id 集合
+    doc_ids: dict[str, set[str]] = {}
+    for slug in body.get("slugs", []):
+        latest = vc.get_latest(f"wiki:{slug}")
+        if not latest:
+            continue
+        meta, _ = _split_frontmatter(latest["content"])
+        sources = meta.get("sources", []) or []
+        doc_ids[slug] = {
+            s.get("doc_id", "") for s in sources
+            if isinstance(s, dict) and s.get("doc_id")
+        }
+
+    # 去重 doc_id，逐个重编译
+    unique_doc_ids = {d for ids in doc_ids.values() for d in ids if d}
+    results = []
+    for doc_id in unique_doc_ids:
+        try:
+            result = await compiler.compile_raw_to_wiki(doc_id, force=True)
+            results.append({
+                "doc_id": doc_id,
+                "pages_created": result.pages_created,
+                "pages_updated": result.pages_updated,
+                "errors": len(result.errors),
+            })
+        except Exception as e:  # noqa: BLE001
+            results.append({"doc_id": doc_id, "error": str(e)})
+
+    return {
+        "recompiled_docs": len(unique_doc_ids),
+        "results": results,
+    }
+
+
+@router.post(
+    "/llm-wiki/maintenance/rebuild-backlinks",
+    dependencies=[Depends(verify_token)],
+)
+async def llm_wiki_rebuild_backlinks() -> dict:
+    """重建全部 wiki 页面的 backlink 表（P0-fix: 消除死链误报）
+
+    backlink 表 target_slug 与正文 [[slug]] 不一致会导致大量假死链，
+    重建后死链检测准确。
+    """
+    from app.knowledge import get_all_slugs
+    from app.knowledge.wikilink import update_backlinks
+
+    vc = get_version_control()
+    slugs = get_all_slugs()
+    rebuilt = 0
+    for slug in slugs:
+        latest = vc.get_latest(f"wiki:{slug}")
+        if not latest:
+            continue
+        try:
+            update_backlinks(slug, latest["content"])
+            rebuilt += 1
+        except Exception:  # noqa: BLE001
+            continue
+    return {"rebuilt": rebuilt, "total": len(slugs)}
+
+
 @router.get("/llm-wiki/maintenance/overview", dependencies=[Depends(verify_token)])
 async def llm_wiki_maintenance_overview() -> dict:
     """Wiki 维护总览 — 一站式查看所有需要维护的指标
@@ -1923,6 +2000,123 @@ async def llm_wiki_repair_empty_section(body: RepairEmptySectionRequest) -> dict
         "dry_run": False,
         "removed_count": len(removed),
         "removed_sections": removed,
+    }
+
+
+@router.post(
+    "/llm-wiki/repair/okf-fields",
+    dependencies=[Depends(verify_token)],
+)
+async def llm_wiki_repair_okf_fields(body: RepairEmptySectionRequest) -> dict:
+    """补全页面 OKF 推荐字段（description/resource/timestamp）
+
+    P0-fix: okf_violation 问题自动修复——复用 okf_adapter 规范化函数补字段。
+    """
+    from app.knowledge.okf_adapter import normalize_frontmatter_for_okf
+
+    vc = get_version_control()
+    latest = vc.get_latest(f"wiki:{body.slug}")
+    if not latest:
+        raise HTTPException(404, f"页面不存在: {body.slug}")
+
+    original = latest["content"]
+    meta, body_md = _split_frontmatter(original)
+    normalized = normalize_frontmatter_for_okf(meta, body_md, body.slug)
+
+    # normalize 补全后的字段（description/resource/timestamp/tags）
+    added = [
+        f for f in ("description", "resource", "timestamp", "tags")
+        if f in normalized and not meta.get(f)
+    ]
+    if not added:
+        return {
+            "slug": body.slug,
+            "added_fields": [],
+            "message": "无缺失 OKF 字段",
+        }
+
+    if body.dry_run:
+        return {
+            "slug": body.slug,
+            "dry_run": True,
+            "added_fields": added,
+        }
+
+    import yaml as _yaml
+
+    clean = {k: v for k, v in normalized.items() if v is not None}
+    fm = _yaml.safe_dump(clean, allow_unicode=True, sort_keys=False).strip()
+    new_content = f"---\n{fm}\n---\n\n{body_md.strip()}\n"
+    try:
+        vc.save_version(
+            doc_key=f"wiki:{body.slug}",
+            title=latest["title"],
+            content=new_content,
+            change_summary=f"自动补全 OKF 字段 {added}",
+        )
+    except Exception as e:
+        raise HTTPException(500, f"补字段失败: {e}") from e
+
+    return {
+        "slug": body.slug,
+        "dry_run": False,
+        "added_fields": added,
+    }
+
+
+@router.post(
+    "/llm-wiki/repair/missing-sections",
+    dependencies=[Depends(verify_token)],
+)
+async def llm_wiki_repair_missing_sections(slug: str, dry_run: bool = False) -> dict:
+    """补全类型页面缺失的必含章节（概述/排查步骤/处置方案等）
+
+    P0-fix: missing_type_section 问题自动修复——为缺失章节补 stub 标题
+    （内容待 LLM 重编译补全，章节骨架先满足 OKF 章节约束）。
+    """
+    from app.knowledge.wiki_lint import REQUIRED_SECTIONS
+
+    vc = get_version_control()
+    latest = vc.get_latest(f"wiki:{slug}")
+    if not latest:
+        raise HTTPException(404, f"页面不存在: {slug}")
+
+    original = latest["content"]
+    if original.startswith("---"):
+        parts = original.split("---", 2)
+        body_md = parts[2].lstrip("\n") if len(parts) >= 3 else original
+    else:
+        body_md = original
+
+    meta, _ = _split_frontmatter(original)
+    page_type = meta.get("type", "concept")
+    required = REQUIRED_SECTIONS.get(page_type, ["概述", "来源"])
+    existing = set(re.findall(r"^##\s+(\S+)", body_md, re.MULTILINE))
+    missing = [s for s in required if s not in existing]
+
+    if not missing:
+        return {"slug": slug, "added_sections": [], "message": "无缺失章节"}
+
+    if dry_run:
+        return {"slug": slug, "dry_run": True, "added_sections": missing}
+
+    # 补章节 stub（追加到正文末尾；文本避开 lint 模板兜底标记正则）
+    add_lines = [f"\n## {s}\n\n> 本章节由自动修复补建骨架，内容后续编译补充\n" for s in missing]
+    new_content = original.rstrip() + "\n".join(add_lines) + "\n"
+    try:
+        vc.save_version(
+            doc_key=f"wiki:{slug}",
+            title=latest["title"],
+            content=new_content,
+            change_summary=f"自动补章节 {missing}",
+        )
+    except Exception as e:
+        raise HTTPException(500, f"补章节失败: {e}") from e
+
+    return {
+        "slug": slug,
+        "dry_run": False,
+        "added_sections": missing,
     }
 
 

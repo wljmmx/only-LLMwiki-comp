@@ -27,6 +27,11 @@ import {
   ignoreLintIssue,
   fixDeadlinks,
   repairEmptySection,
+  repairMissingSections,
+  repairOkfFields,
+  rebuildBacklinks,
+  cleanupOrphans,
+  recompilePages,
   type LintIssue,
   type LintReport,
 } from '@/api/wiki'
@@ -166,6 +171,32 @@ const lintColumns: DataTableColumns<LintIssue> = [
             { default: () => '清理' },
           )
         }
+        if (row.type === 'missing_type_section') {
+          return h(
+            NButton,
+            {
+              size: 'small',
+              quaternary: true,
+              type: 'warning',
+              loading: repairingSlugs.value.has(row.slug),
+              onClick: () => handleRepairSections(row.slug),
+            },
+            { default: () => '补章节' },
+          )
+        }
+        if (row.type === 'okf_violation') {
+          return h(
+            NButton,
+            {
+              size: 'small',
+              quaternary: true,
+              type: 'success',
+              loading: repairingSlugs.value.has(row.slug),
+              onClick: () => handleRepairOkf(row.slug),
+            },
+            { default: () => '补字段' },
+          )
+        }
         return null
       })()
       const ignoreBtn = h(
@@ -301,34 +332,110 @@ async function handleCleanEmptySection(slug: string) {
   }
 }
 
-/** P0-fix: 一键修复——死链移除 + 过期重编译 + 空章节清理 */
+/** P0-fix: 单项修复——补全缺失章节 */
+async function handleRepairSections(slug: string) {
+  const next = new Set(repairingSlugs.value)
+  next.add(slug)
+  repairingSlugs.value = next
+  try {
+    const res = await repairMissingSections(slug, false)
+    message.success(`补章节完成：${(res.added_sections || []).length} 个`)
+    await handleRunLint()
+  } catch (e) {
+    message.error('补章节失败')
+  } finally {
+    const rest = new Set(repairingSlugs.value)
+    rest.delete(slug)
+    repairingSlugs.value = rest
+  }
+}
+
+/** P0-fix: 单项修复——补全 OKF 字段 */
+async function handleRepairOkf(slug: string) {
+  const next = new Set(repairingSlugs.value)
+  next.add(slug)
+  repairingSlugs.value = next
+  try {
+    const res = await repairOkfFields(slug, false)
+    message.success(`补字段完成：${(res.added_fields || []).length} 个`)
+    await handleRunLint()
+  } catch (e) {
+    message.error('补字段失败')
+  } finally {
+    const rest = new Set(repairingSlugs.value)
+    rest.delete(slug)
+    repairingSlugs.value = rest
+  }
+}
+
+/** P0-fix: 一键修复——重建 backlink + 补章节 + 补 OKF 字段 + 死链移除 + 过期重编译 */
 async function handleOneClickFix() {
   oneClickFixing.value = true
   try {
-    // 1. 死链修复
-    const dl = await fixDeadlinks('', 'remove_link', false)
-    message.success(`一键修复 1/3：死链移除 ${dl.fixed_count} 处`)
-    // 2. 过期页重编译
-    const st = await recompileStale(true)
-    message.success(`一键修复 2/3：过期页重编译 ${st.total_recompiled} 页`)
-    // 3. 空章节清理（遍历有 empty_section 问题的页面）
+    // 1. 重建 backlink 表（消除死链误报——backlink 与正文不一致的假死链）
+    const bl = await rebuildBacklinks()
+    message.success(`一键修复 1/7：backlink 重建 ${bl.rebuilt} 页`)
+    // 2. 补全缺失章节（missing_type_section）
     if (lintReport.value) {
-      const emptySlugs = [
+      const sectionSlugs = [
+        ...new Set(
+          lintReport.value.issues
+            .filter((i) => i.type === 'missing_type_section')
+            .map((i) => i.slug),
+        ),
+      ]
+      let added = 0
+      for (const slug of sectionSlugs) {
+        try {
+          const r = await repairMissingSections(slug, false)
+          added += (r.added_sections || []).length
+        } catch { /* skip */ }
+      }
+      message.success(`一键修复 2/7：补章节 ${added} 个`)
+    }
+    // 3. 补全 OKF 字段（okf_violation）
+    if (lintReport.value) {
+      const okfSlugs = [
+        ...new Set(
+          lintReport.value.issues
+            .filter((i) => i.type === 'okf_violation')
+            .map((i) => i.slug),
+        ),
+      ]
+      let fields = 0
+      for (const slug of okfSlugs) {
+        try {
+          const r = await repairOkfFields(slug, false)
+          fields += (r.added_fields || []).length
+        } catch { /* skip */ }
+      }
+      message.success(`一键修复 3/7：补 OKF 字段 ${fields} 个`)
+    }
+    // 4. 重编译含模板兜底的页面（empty_section——LLM 重新生成补全内容）
+    if (lintReport.value) {
+      const placeholderSlugs = [
         ...new Set(
           lintReport.value.issues
             .filter((i) => i.type === 'empty_section')
             .map((i) => i.slug),
         ),
       ]
-      let cleaned = 0
-      for (const slug of emptySlugs) {
+      if (placeholderSlugs.length) {
         try {
-          const r = await repairEmptySection(slug, false)
-          cleaned += r.removed_count || 0
+          const rc = await recompilePages(placeholderSlugs)
+          message.success(`一键修复 4/7：模板页重编译 ${rc.recompiled_docs} 个文档`)
         } catch { /* skip */ }
       }
-      message.success(`一键修复 3/3：空章节清理 ${cleaned} 个`)
     }
+    // 5. 死链移除（真实死链）
+    const dl = await fixDeadlinks('', 'remove_link', false)
+    message.success(`一键修复 5/7：死链移除 ${dl.fixed_count} 处`)
+    // 6. 清理孤儿页面（无入链）
+    const orphans = await cleanupOrphans(true)
+    message.success(`一键修复 6/7：清理孤儿 ${orphans.deleted_count} 页`)
+    // 7. 过期页重编译
+    const st = await recompileStale(true)
+    message.success(`一键修复 7/7：过期页重编译 ${st.total_recompiled} 页`)
     await handleRunLint()
   } catch (e) {
     message.error('一键修复失败')

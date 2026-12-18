@@ -155,14 +155,20 @@ def lint_all(*, include_stale: bool = True) -> LintReport:
     pages = list_wiki_pages(limit=10000)
     report.pages_checked = len(pages)
 
-    all_slugs = {p["slug"] for p in pages}
+    # P0-fix: 排除 index-shard 系统导航页（自动生成的目录分片，非内容页，
+    # 无需满足内容页章节/OKF 约束，避免大量误报）
+    content_pages = [
+        p for p in pages
+        if p["type"] != "index-shard" and not p["slug"].startswith("index-")
+    ]
+    all_slugs = {p["slug"] for p in content_pages}
     all_slugs_with_index = all_slugs | {"index"}
 
     vc = get_version_control()
 
     # 加载每个页面的内容（避免重复 IO）
     page_contents: dict[str, str] = {}
-    for p in pages:
+    for p in content_pages:
         latest = vc.get_latest(_key_from_slug(p["slug"]))
         if latest:
             page_contents[p["slug"]] = latest["content"]
@@ -360,9 +366,32 @@ def _check_contradictions(page_contents: dict[str, str]) -> list[LintIssue]:
                 continue
             param_values[key].append((slug, val))
 
+    # P0-fix: 编译元数据 / API 字段名黑名单——这些是文档结构字段
+    # （不同 API 的字段本就有不同值），不构成"参数矛盾"误报
+    _META_PARAM_BLACKLIST = {
+        "checksum", "source_paragraph_index", "scope", "type", "msgid",
+        "taxsum", "provincecode", "citycode", "buscount", "busprice",
+        "businessdata", "contractprice", "costcentercode", "responsecentercode",
+        "othersystemmainid", "writeoffinstancecode", "budgetset",
+        "publiccustomerrepairdetailinfos", "version", "timestamp",
+        "created_at", "updated_at", "slug", "title", "review_status",
+        "stale", "tags", "sources", "resource", "description",
+        # P0-fix: API 字段表通用字段名（key/value 对、布尔标记）——非配置参数
+        "key", "value", "name", "desc", "found", "second", "data",
+        "result", "msg", "code", "status", "message", "source_paragraph_found",
+        "param", "params", "field", "fields", "item", "items",
+        # HTTP/API 通用词（API 文档参数表高频字段名，非运维配置参数）
+        "default_value", "oa", "shell", "url", "host",
+        "body", "header", "path", "method", "type", "format", "length",
+        "required", "nullable", "example", "default", "description",
+        "feetype", "feetype", "fee", "contractprice", "contract_price",
+    }
+
     issues: list[LintIssue] = []
     # 找矛盾：同一参数在 ≥2 个不同页面出现且值不一致
     for key, vals in param_values.items():
+        if key in _META_PARAM_BLACKLIST:
+            continue  # 编译元数据/API 字段——不同文档取值不同属正常
         if len(vals) < 2:
             continue
         # 按 slug 去重
@@ -444,12 +473,14 @@ async def lint_all_async(
     if not include_semantic:
         return report
 
-    # 加载页面内容与元信息
+    # 加载页面内容与元信息（排除 index-shard 系统导航页）
     pages = list_wiki_pages(limit=10000)
     vc = get_version_control()
     page_contents: dict[str, str] = {}
     page_metas: dict[str, dict] = {}
     for p in pages:
+        if p["type"] == "index-shard" or p["slug"].startswith("index-"):
+            continue
         latest = vc.get_latest(_key_from_slug(p["slug"]))
         if latest:
             page_contents[p["slug"]] = latest["content"]

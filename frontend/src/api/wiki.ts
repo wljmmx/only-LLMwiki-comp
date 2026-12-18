@@ -242,6 +242,35 @@ export function repairEmptySection(slug: string, dryRun = false) {
   })
 }
 
+// P0-fix: 补全类型页面缺失的必含章节
+export function repairMissingSections(slug: string, dryRun = false) {
+  return api.post<unknown, any>(`/llm-wiki/repair/missing-sections?slug=${encodeURIComponent(slug)}&dry_run=${dryRun}`)
+}
+
+// P0-fix: 补全 OKF 推荐字段（description/resource/timestamp）
+export function repairOkfFields(slug: string, dryRun = false) {
+  return api.post<unknown, any>('/llm-wiki/repair/okf-fields', {
+    slug, dry_run: dryRun,
+  })
+}
+
+// P0-fix: 重编译含模板兜底标记的 wiki 页面（empty_section 修复）
+export function recompilePages(slugs: string[]) {
+  return api.post<unknown, any>('/llm-wiki/repair/recompile-pages', { slugs })
+}
+
+// P0-fix: 重建 backlink 表（消除死链误报）
+export function rebuildBacklinks() {
+  return api.post<unknown, any>('/llm-wiki/maintenance/rebuild-backlinks')
+}
+
+// P0-fix: 清理孤岛页面（无入链）
+export function cleanupOrphans(skipIndexRebuild = false) {
+  return api.post<unknown, any>('/llm-wiki/maintenance/cleanup-orphans', {
+    skip_index_rebuild: skipIndexRebuild,
+  })
+}
+
 // 单文档编译为 Wiki（全流水线：解析 → 抽取 → LLM 编译 wiki 页面）
 export function recompileDocument(docId: string, force = true) {
   return api.post<unknown, any>(`/llm-wiki/recompile/${docId}`, null, {
