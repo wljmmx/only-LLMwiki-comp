@@ -48,6 +48,12 @@ class PreviewRequest(BaseModel):
     organize_by: str = Field("template")
 
 
+class RecallRequest(BaseModel):
+    """POST /output/recall 请求体（输入目标 → 自动召回相关 Wiki 页面）"""
+    goal: str = Field(..., description="文档生成目标（如：生成合作伙伴结算子系统权限开通操作手册）")
+    limit: int = Field(20, description="召回页面数上限")
+
+
 class DistillRequest(BaseModel):
     """POST /output/experience/distill 请求体"""
     wiki_slugs: list[str] = Field(default_factory=list, description="限定 Wiki 页面 slug 列表（空=全部）")
@@ -268,6 +274,34 @@ async def output_preview(body: PreviewRequest) -> dict:
         "sections": sections_preview,
         "sections_total": len(template.sections),
         "matched_total": sum(s["matched_count"] for s in sections_preview),
+    }
+
+
+@router.post("/output/recall", dependencies=[Depends(verify_token)])
+async def output_recall(body: RecallRequest) -> dict:
+    """输入文档生成目标 → 自动召回相关 Wiki 页面
+
+    P0-fix v2: 文档生成参考问答模式——先输入目标，
+    系统自动召回相关 wiki 页面（三路召回 + RRF 融合），
+    人工可再筛选后套模板组织。
+    """
+    from app.knowledge.wiki_query import recall_pages
+
+    hits = await recall_pages(body.goal, limit=body.limit)
+    pages = [
+        {
+            "slug": h.slug,
+            "title": h.title,
+            "type": h.type,
+            "score": round(h.score, 2),
+            "snippet": h.snippet[:200],
+        }
+        for h in hits
+    ]
+    return {
+        "goal": body.goal,
+        "recalled_count": len(pages),
+        "pages": pages,
     }
 
 

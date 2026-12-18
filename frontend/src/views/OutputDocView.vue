@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import {
   NCard, NTag, NSpace, NButton, NSelect, NInput, NAlert, NDivider,
   NDataTable, NModal, NSpin, NRadioGroup, NRadio, NCheckbox, useMessage,
 } from 'naive-ui'
 import { getAuthToken } from '@/api/index'
-import { getWikiTopicTree } from '@/api/wiki'
 import PageHeader from '@/components/common/PageHeader.vue'
 
 const message = useMessage()
@@ -15,28 +14,28 @@ const isAuthenticated = computed(() => !!getAuthToken())
 const loading = ref(false)
 const generating = ref(false)
 const generatedDocs = ref<any[]>([])
-const selectedTemplate = ref<string | null>(null)
-const systemName = ref('')
-const customTitle = ref('')
-const previewContent = ref('')
-const showPreview = ref(false)
 
-// ── P0-fix: 文档生成配置 ──
-const wikiScope = ref<'all' | 'topic' | 'slugs'>('all')
-const selectedTopics = ref<string[]>([])       // wikiScope=topic 时多选主题
-const topicOptions = ref<{ label: string; value: string }[]>([])
-const pageSearch = ref('')
-const selectedSlugs = ref<string[]>([])        // wikiScope=slugs 时指定页面
-const slugOptions = ref<{ label: string; value: string }[]>([])
+// ── 1. 目标输入（参考问答模式）──
+const goal = ref('')
+const recalling = ref(false)
+const recalledPages = ref<any[]>([])      // 自动召回的页面
+const selectedSlugs = ref<string[]>([])   // 人工筛选后保留的页面
+
+// ── 2. 模板与格式 ──
+const templateOptions = ref<{ label: string; value: string }[]>([])
+const selectedTemplate = ref<string | null>(null)
 const outputFormat = ref<'markdown' | 'docx' | 'html'>('markdown')
 const organizeBy = ref<'template' | 'topic' | 'structure'>('template')
+const customTitle = ref('')
+
+// ── 3. 预览 ──
 const showStructurePreview = ref(false)
 const structurePreview = ref<any>(null)
 const previewing = ref(false)
+const previewContent = ref('')
+const showPreview = ref(false)
 
-// ── 模板列表（动态从后端加载）──
-const templateOptions = ref<{ label: string; value: string }[]>([])
-
+// ── 模板列表 ──
 async function loadTemplates() {
   try {
     const token = getAuthToken()
@@ -50,81 +49,66 @@ async function loadTemplates() {
           value: t.template_id,
         }))
     }
-  } catch {
-    // 后端不可达时静默
-  }
+  } catch { /* silent */ }
 }
 
-// ── 主题列表（来自语义主题树）──
-async function loadTopics() {
-  try {
-    const token = getAuthToken()
-    const tree = await getWikiTopicTree()
-    topicOptions.value = (tree.topics || []).map((t: any) => ({
-        label: `${t.name}（${t.count} 页）`,
-        value: t.name,
-      }))
-  } catch {
-    // 静默
+// ── 召回相关页面（输入目标后自动召回）──
+async function recallPages() {
+  if (!goal.value.trim()) {
+    message.warning('请输入文档生成目标')
+    return
   }
-}
-
-// ── 页面 slug 列表（用于指定页面范围）──
-const allSlugOptions = computed(() => slugOptions.value)
-const filteredSlugOptions = computed(() => {
-  const q = pageSearch.value.trim().toLowerCase()
-  if (!q) return allSlugOptions.value
-  return allSlugOptions.value.filter(o => o.label.toLowerCase().includes(q))
-})
-
-async function loadSlugs() {
+  recalling.value = true
+  recalledPages.value = []
+  selectedSlugs.value = []
   try {
     const token = getAuthToken()
-    const resp = await fetch('/api/llm-wiki/pages?limit=200', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    const resp = await fetch('/api/output/recall', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ goal: goal.value.trim(), limit: 20 }),
     })
     if (resp.ok) {
       const data = await resp.json()
-      slugOptions.value = (data.pages || []).map((p: any) => ({
-          label: `${p.title}（${p.type}）`,
-          value: p.slug,
-        }))
+      recalledPages.value = data.pages || []
+      // 默认全选召回结果
+      selectedSlugs.value = recalledPages.value.map((p: any) => p.slug)
+      if (recalledPages.value.length === 0) {
+        message.warning('未召回相关页面，请调整目标描述')
+      } else {
+        message.success(`召回 ${recalledPages.value.length} 个相关页面`)
+      }
+    } else {
+      const err = await resp.json().catch(() => ({}))
+      message.error(err.detail || '召回失败')
     }
-  } catch {
-    // 静默
-  }
-}
-
-// ── 已生成文档列表 ──
-const docColumns = [
-  { title: '文档标题', key: 'title', ellipsis: { tooltip: true } },
-  { title: '模板', key: 'template_name', width: 120 },
-  { title: '生成时间', key: 'generated_at', width: 180 },
-  { title: '操作', key: 'actions', width: 200 },
-]
-
-async function loadGeneratedDocs() {
-  loading.value = true
-  try {
-    const token = getAuthToken()
-    const resp = await fetch('/api/output/docs', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-    if (resp.ok) {
-      const data = await resp.json()
-      generatedDocs.value = data.docs || []
-    }
-  } catch {
-    // 后端不可达时静默
+  } catch (e: any) {
+    message.error(e.message || '召回请求失败')
   } finally {
-    loading.value = false
+    recalling.value = false
   }
 }
 
-// ── 结构预览（生成前确认 Wiki 范围 + 章节大纲 + 匹配页面数）──
+// ── 全选/取消全选 ──
+function toggleSelectAll() {
+  if (selectedSlugs.value.length === recalledPages.value.length) {
+    selectedSlugs.value = []
+  } else {
+    selectedSlugs.value = recalledPages.value.map((p: any) => p.slug)
+  }
+}
+
+// ── 结构预览 ──
 async function previewStructure() {
   if (!selectedTemplate.value) {
     message.warning('请选择文档模板')
+    return
+  }
+  if (selectedSlugs.value.length === 0) {
+    message.warning('请至少选择一个 Wiki 页面')
     return
   }
   previewing.value = true
@@ -138,8 +122,7 @@ async function previewStructure() {
       },
       body: JSON.stringify({
         template_id: selectedTemplate.value,
-        wiki_scope: wikiScope.value,
-        topic: selectedTopics.value[0] || '',  // 预览取首个主题
+        wiki_scope: 'slugs',
         slugs: selectedSlugs.value,
         organize_by: organizeBy.value,
       }),
@@ -164,12 +147,8 @@ async function generateDocument() {
     message.warning('请选择文档模板')
     return
   }
-  if (wikiScope.value === 'topic' && selectedTopics.value.length === 0) {
-    message.warning('请选择至少一个主题')
-    return
-  }
-  if (wikiScope.value === 'slugs' && selectedSlugs.value.length === 0) {
-    message.warning('请选择至少一个页面')
+  if (selectedSlugs.value.length === 0) {
+    message.warning('请至少选择一个 Wiki 页面')
     return
   }
   generating.value = true
@@ -183,13 +162,11 @@ async function generateDocument() {
       },
       body: JSON.stringify({
         template_id: selectedTemplate.value,
-        system_name: systemName.value || undefined,
-        custom_title: customTitle.value || undefined,
-        wiki_scope: wikiScope.value,
-        topic: selectedTopics.value[0] || '',
+        wiki_scope: 'slugs',
         slugs: selectedSlugs.value,
         output_format: outputFormat.value,
         organize_by: organizeBy.value,
+        custom_title: customTitle.value || undefined,
       }),
     })
     if (resp.ok) {
@@ -206,6 +183,30 @@ async function generateDocument() {
     message.error(e.message || '生成请求失败')
   } finally {
     generating.value = false
+  }
+}
+
+// ── 已生成文档列表 ──
+const docColumns = [
+  { title: '文档标题', key: 'title', ellipsis: { tooltip: true } },
+  { title: '模板', key: 'template_name', width: 120 },
+  { title: '生成时间', key: 'generated_at', width: 180 },
+  { title: '操作', key: 'actions', width: 200 },
+]
+
+async function loadGeneratedDocs() {
+  loading.value = true
+  try {
+    const token = getAuthToken()
+    const resp = await fetch('/api/output/docs', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (resp.ok) {
+      const data = await resp.json()
+      generatedDocs.value = data.docs || []
+    }
+  } catch { /* silent */ } finally {
+    loading.value = false
   }
 }
 
@@ -241,20 +242,72 @@ function viewDoc(docId: string) {
 onMounted(() => {
   loadGeneratedDocs()
   loadTemplates()
-  loadTopics()
-  loadSlugs()
 })
 </script>
 
 <template>
   <div class="output-doc-view">
-    <PageHeader title="文档生成" subtitle="基于 Wiki 知识库生成标准化输出文档" />
+    <PageHeader title="文档生成" subtitle="输入目标 → 自动召回 Wiki → 人工筛选 → 套模板组织生成" />
 
     <n-space vertical size="medium">
-      <!-- 生成表单 -->
-      <n-card title="生成新文档" size="small">
+      <!-- 步骤 1：输入目标 -->
+      <n-card title="步骤 1：输入文档生成目标" size="small">
+        <n-space vertical>
+          <n-input
+            v-model:value="goal"
+            type="textarea"
+            :rows="3"
+            placeholder="描述你想生成的文档目标，例如：生成一份合作伙伴结算子系统的权限开通操作手册"
+          />
+          <n-space justify="end">
+            <n-button
+              type="primary"
+              :loading="recalling"
+              :disabled="!goal.trim()"
+              @click="recallPages"
+            >
+              召回相关 Wiki 页面
+            </n-button>
+          </n-space>
+        </n-space>
+      </n-card>
+
+      <!-- 步骤 2：人工筛选召回结果 -->
+      <n-card v-if="recalledPages.length" title="步骤 2：筛选召回的 Wiki 页面" size="small">
+        <n-space vertical>
+          <n-space justify="space-between">
+            <n-tag type="info">
+              已召回 {{ recalledPages.length }} 个页面，已选 {{ selectedSlugs.length }} 个
+            </n-tag>
+            <n-button size="small" quaternary @click="toggleSelectAll">
+              {{ selectedSlugs.length === recalledPages.length ? '取消全选' : '全选' }}
+            </n-button>
+          </n-space>
+          <div class="page-list">
+            <div
+              v-for="p in recalledPages"
+              :key="p.slug"
+              class="page-item"
+              :class="{ selected: selectedSlugs.includes(p.slug) }"
+              @click="selectedSlugs.includes(p.slug) ? selectedSlugs = selectedSlugs.filter(s => s !== p.slug) : selectedSlugs.push(p.slug)"
+            >
+              <n-checkbox
+                :checked="selectedSlugs.includes(p.slug)"
+                @update:checked="selectedSlugs.includes(p.slug) ? selectedSlugs = selectedSlugs.filter(s => s !== p.slug) : selectedSlugs.push(p.slug)"
+              />
+              <span class="page-title">{{ p.title }}</span>
+              <n-tag size="tiny" :type="p.type === 'runbook' ? 'success' : p.type === 'concept' ? 'info' : 'default'">
+                {{ p.type }}
+              </n-tag>
+              <span class="page-score">相关度 {{ p.score }}</span>
+            </div>
+          </div>
+        </n-space>
+      </n-card>
+
+      <!-- 步骤 3：选择模板与格式 -->
+      <n-card v-if="selectedSlugs.length" title="步骤 3：选择模板与输出格式" size="small">
         <n-space vertical size="medium">
-          <!-- 1. 模板选择 -->
           <n-space align="center">
             <span class="field-label">文档模板</span>
             <n-select
@@ -265,49 +318,6 @@ onMounted(() => {
               clearable
             />
           </n-space>
-
-          <!-- 2. Wiki 范围 -->
-          <n-space align="center">
-            <span class="field-label">Wiki 范围</span>
-            <n-radio-group v-model:value="wikiScope" size="small">
-              <n-radio value="all">全部页面</n-radio>
-              <n-radio value="topic">按主题</n-radio>
-              <n-radio value="slugs">指定页面</n-radio>
-            </n-radio-group>
-          </n-space>
-
-          <!-- 主题多选（按主题范围时显示） -->
-          <n-select
-            v-if="wikiScope === 'topic'"
-            v-model:value="selectedTopics"
-            :options="topicOptions"
-            multiple
-            filterable
-            placeholder="选择一个或多个主题（来自语义主题树）"
-            style="width: 100%"
-            :max-tag-count="3"
-          />
-
-          <!-- 指定页面（指定页面范围时显示） -->
-          <template v-if="wikiScope === 'slugs'">
-            <n-input
-              v-model:value="pageSearch"
-              placeholder="搜索页面标题..."
-              style="width: 100%"
-              size="small"
-            />
-            <n-select
-              v-model:value="selectedSlugs"
-              :options="filteredSlugOptions"
-              multiple
-              filterable
-              placeholder="选择参与生成的 Wiki 页面"
-              style="width: 100%"
-              :max-tag-count="3"
-            />
-          </template>
-
-          <!-- 3. 组织逻辑 -->
           <n-space align="center">
             <span class="field-label">组织逻辑</span>
             <n-radio-group v-model:value="organizeBy" size="small">
@@ -316,8 +326,6 @@ onMounted(() => {
               <n-radio value="structure">按文档结构</n-radio>
             </n-radio-group>
           </n-space>
-
-          <!-- 4. 输出格式 -->
           <n-space align="center">
             <span class="field-label">输出格式</span>
             <n-radio-group v-model:value="outputFormat" size="small">
@@ -326,24 +334,11 @@ onMounted(() => {
               <n-radio value="html">HTML</n-radio>
             </n-radio-group>
           </n-space>
-
-          <!-- 5. 标题与系统 -->
-          <n-space>
-            <n-input
-              v-model:value="systemName"
-              placeholder="目标系统名称（可选）"
-              style="width: 220px"
-              clearable
-            />
-            <n-input
-              v-model:value="customTitle"
-              placeholder="自定义标题（可选）"
-              style="width: 260px"
-              clearable
-            />
-          </n-space>
-
-          <!-- 操作按钮 -->
+          <n-input
+            v-model:value="customTitle"
+            placeholder="自定义标题（可选，留空则自动生成）"
+            clearable
+          />
           <n-space>
             <n-button
               quaternary
@@ -362,12 +357,6 @@ onMounted(() => {
               生成文档
             </n-button>
           </n-space>
-
-          <n-alert type="info" :bordered="false" v-if="selectedTemplate">
-            范围：{{ wikiScope === 'all' ? '全部 Wiki 页面' : wikiScope === 'topic' ? `${selectedTopics.length} 个主题` : `${selectedSlugs.length} 个页面` }}
-            ｜ 组织：{{ organizeBy === 'template' ? '按模板章节' : organizeBy === 'topic' ? '按主题聚合' : '按文档结构' }}
-            ｜ 格式：{{ outputFormat.toUpperCase() }}
-          </n-alert>
         </n-space>
       </n-card>
 
@@ -380,20 +369,11 @@ onMounted(() => {
           :bordered="false"
           size="small"
           :emptyText="'暂无生成文档'"
-        >
-          <template #empty>
-            <n-space vertical align="center">
-              <span>暂无生成文档</span>
-              <span style="color: var(--n-text-color-disabled); font-size: 12px">
-                选择模板与范围，点击「生成文档」创建第一份输出文档
-              </span>
-            </n-space>
-          </template>
-        </n-dataTable>
+        />
       </n-card>
     </n-space>
 
-    <!-- 结构预览弹窗（生成前确认） -->
+    <!-- 结构预览弹窗 -->
     <n-modal
       v-model:show="showStructurePreview"
       preset="card"
@@ -403,8 +383,7 @@ onMounted(() => {
     >
       <div v-if="structurePreview" class="structure-preview">
         <n-alert :type="structurePreview.matched_total > 0 ? 'success' : 'warning'" :bordered="false">
-          Wiki 范围：{{ structurePreview.wiki_scope === 'all' ? '全部' : structurePreview.wiki_scope === 'topic' ? `主题「${selectedTopics[0] || structurePreview.wiki_scope}」` : `${structurePreview.wiki_page_count} 个页面` }}
-          ｜ 共 {{ structurePreview.wiki_page_count }} 页，{{ structurePreview.sections_total }} 个章节，匹配 {{ structurePreview.matched_total }} 页内容
+          共 {{ structurePreview.wiki_page_count }} 页，{{ structurePreview.sections_total }} 个章节，匹配 {{ structurePreview.matched_total }} 页内容
         </n-alert>
         <n-divider style="margin: 12px 0" />
         <div v-for="(s, i) in structurePreview.sections" :key="i" class="section-row">
@@ -424,8 +403,8 @@ onMounted(() => {
         <n-space justify="end">
           <n-button @click="showStructurePreview = false">取消</n-button>
           <n-button type="primary" @click="showStructurePreview = false; generateDocument()">
-          确认并生成
-        </n-button>
+            确认并生成
+          </n-button>
         </n-space>
       </div>
     </n-modal>
@@ -452,6 +431,44 @@ onMounted(() => {
   font-size: 13px;
   font-weight: 600;
   color: var(--n-text-color-2);
+}
+
+.page-list {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--n-border-color);
+  border-radius: 6px;
+}
+
+.page-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--n-divider-color);
+  transition: background 0.15s;
+}
+
+.page-item:hover {
+  background: var(--n-color-hover);
+}
+
+.page-item.selected {
+  background: var(--n-color-target);
+}
+
+.page-title {
+  flex: 1;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-score {
+  font-size: 11px;
+  color: var(--n-text-color-3);
 }
 
 .structure-preview {
