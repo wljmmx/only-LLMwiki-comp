@@ -584,8 +584,21 @@ class DocumentGenerator:
         return docs
 
     def get_document(self, doc_id: str) -> GeneratedDocument | None:
-        """获取已生成的文档"""
-        file_path = self.output_dir / f'{doc_id}.md'
+        """获取已生成的文档（P0-fix: 从全局记录读取输出目录，支持指定目录生成的文档）"""
+        import json
+
+        # 从全局记录读取实际输出目录（文档可能生成到指定目录）
+        output_dir = self.output_dir
+        try:
+            if self._records_path.exists():
+                records = json.loads(self._records_path.read_text(encoding="utf-8"))
+                rec = records.get(doc_id, {})
+                if rec.get("output_dir"):
+                    output_dir = Path(rec["output_dir"])
+        except Exception:  # noqa: BLE001
+            pass
+
+        file_path = output_dir / f'{doc_id}.md'
         if not file_path.exists():
             return None
         with open(file_path, encoding='utf-8') as f:
