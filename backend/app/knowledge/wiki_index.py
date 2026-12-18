@@ -109,6 +109,10 @@ def list_wiki_pages(limit: int = 500) -> list[dict]:
     doc_keys = [r["doc_key"] for r in wiki_rows]
     latest_map = vc.get_latest_batch(doc_keys)
 
+    # P0-fix: 合并主题聚类映射（topic_clusters 表），
+    # 使文档生成可按主题过滤 Wiki 范围
+    clusters = load_topic_clusters()
+
     # P0-fix: 按 slug 去重——list_by_prefix 返回所有版本行，
     # 同 slug 的多个版本只保留最新版本，避免树结构中出现重复页面
     # 且不同版本可能 frontmatter type 不一致（如 concept vs runbook）
@@ -137,6 +141,8 @@ def list_wiki_pages(limit: int = 500) -> list[dict]:
                 # P0-fix: 层级字段（主题树按文档分组 + 文档内嵌套）
                 "doc_title": meta.get("doc_title", ""),
                 "parent_slug": meta.get("parent_slug", ""),
+                # P0-fix: 主题归属（文档生成按主题过滤 Wiki 范围）
+                "topic": clusters.get(slug, {}).get("topic", ""),
             }
         )
 

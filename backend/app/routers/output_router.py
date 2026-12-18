@@ -29,6 +29,23 @@ class GenerateRequest(BaseModel):
     system_name: str = Field("", description="目标系统名称")
     custom_title: str = Field("", description="自定义标题")
     use_llm: bool = Field(True, description="是否使用 LLM")
+    # P0-fix: Wiki 范围选择（all=全部页面 / topic=按主题 / slugs=指定页面）
+    wiki_scope: str = Field("all", description="Wiki 范围: all | topic | slugs")
+    topic: str = Field("", description="主题名（wiki_scope=topic 时生效）")
+    slugs: list[str] = Field(default_factory=list, description="指定页面 slug 列表（wiki_scope=slugs 时生效）")
+    # P0-fix: 输出格式（markdown | docx | html）
+    output_format: str = Field("markdown", description="输出格式: markdown | docx | html")
+    # P0-fix: 组织逻辑（template=按模板章节 / topic=按主题聚合 / structure=按文档结构）
+    organize_by: str = Field("template", description="组织逻辑: template | topic | structure")
+
+
+class PreviewRequest(BaseModel):
+    """POST /output/preview 请求体（结构预览，不生成文档）"""
+    template_id: str = Field(..., description="模板 ID")
+    wiki_scope: str = Field("all")
+    topic: str = Field("")
+    slugs: list[str] = Field(default_factory=list)
+    organize_by: str = Field("template")
 
 
 class DistillRequest(BaseModel):
@@ -79,6 +96,9 @@ async def output_generate(body: GenerateRequest) -> dict:
     """生成标准化输出文档
 
     根据选定的模板，从 Wiki 知识库中提取相关内容，自动编排生成标准化文档。
+
+    P0-fix: 支持 Wiki 范围选择（全部/按主题/指定页面）、输出格式（md/docx/html）、
+    组织逻辑（按模板章节/按主题聚合/按文档结构）。
     """
     from app.knowledge import list_wiki_pages
 
@@ -87,8 +107,10 @@ async def output_generate(body: GenerateRequest) -> dict:
     if template is None:
         raise HTTPException(400, f"模板不存在: {body.template_id}")
 
-    # 收集 Wiki 页面
-    wiki_pages = list_wiki_pages(limit=200)
+    # 收集 Wiki 页面（按范围过滤）
+    all_pages = list_wiki_pages(limit=500)
+    wiki_pages = _filter_wiki_pages(all_pages, body.wiki_scope, body.topic, body.slugs)
+
     wiki_summaries = [
         {
             "slug": p.get("slug", ""),
@@ -96,6 +118,8 @@ async def output_generate(body: GenerateRequest) -> dict:
             "type": p.get("type", "concept"),
             "tags": p.get("tags", []),
             "body_md": p.get("content", ""),
+            # P0-fix: 主题归属（organize_by=topic 时按主题聚合）
+            "topic": p.get("topic", ""),
         }
         for p in wiki_pages
     ]
@@ -118,10 +142,15 @@ async def output_generate(body: GenerateRequest) -> dict:
         system_name=body.system_name,
         custom_title=body.custom_title,
         use_llm=body.use_llm and llm_call is not None,
+        # P0-fix: 组织逻辑传入生成器
+        organize_by=body.organize_by,
     )
 
     if not result.success:
         raise HTTPException(500, result.error or "文档生成失败")
+
+    # P0-fix: 按输出格式落盘（markdown 原文 / docx / html）
+    _save_output(result.document, body.output_format)
 
     return {
         "doc_id": result.document.doc_id,
@@ -130,10 +159,115 @@ async def output_generate(body: GenerateRequest) -> dict:
         "generated_at": result.document.generated_at,
         "llm_used": result.llm_used,
         "stats": result.document.stats,
+        "output_format": body.output_format,
         "sources": [
             {"slug": s.slug, "title": s.title, "section": s.section}
             for s in result.document.sources[:20]
         ],
+    }
+
+
+def _filter_wiki_pages(
+    all_pages: list[dict],
+    scope: str,
+    topic: str,
+    slugs: list[str],
+) -> list[dict]:
+    """按范围过滤 Wiki 页面
+
+    - all: 全部页面
+    - topic: 指定主题下的页面（topic-tree 语义映射结果）
+    - slugs: 指定 slug 列表
+    """
+    if scope == "topic" and topic:
+        return [p for p in all_pages if p.get("topic") == topic]
+    if scope == "slugs" and slugs:
+        slug_set = set(slugs)
+        return [p for p in all_pages if p.get("slug") in slug_set]
+    return all_pages
+
+
+def _save_output(document, output_format: str) -> None:
+    """按输出格式保存文档文件
+
+    - markdown: 原 .md 文件（DocumentGenerator 已保存）
+    - docx/html: 额外导出对应格式文件
+    """
+    if output_format in ("docx", "html"):
+        try:
+            from app.export.exporter import ExportEngine
+
+            engine = ExportEngine()
+            if output_format == "docx":
+                data = engine.to_docx(document.title, document.content)
+                path = document.file_path.replace(".md", ".docx")
+            else:
+                data = engine.to_html(document.title, document.content)
+                path = document.file_path.replace(".md", ".html")
+            with open(path, "wb") as f:
+                f.write(data)
+            document.file_path = path
+        except Exception:  # noqa: BLE001
+            pass  # 格式导出失败不影响主文档
+
+
+@router.post("/output/preview", dependencies=[Depends(verify_token)])
+async def output_preview(body: PreviewRequest) -> dict:
+    """生成前结构预览（不调用 LLM，不生成文档）
+
+    P0-fix: 让用户在生成前确认 Wiki 范围、章节大纲与各章节匹配的页面数。
+    """
+    from app.knowledge import list_wiki_pages
+
+    template = load_template(body.template_id)
+    if template is None:
+        raise HTTPException(400, f"模板不存在: {body.template_id}")
+
+    all_pages = list_wiki_pages(limit=500)
+    wiki_pages = _filter_wiki_pages(all_pages, body.wiki_scope, body.topic, body.slugs)
+
+    # 各章节匹配的页面数与标题
+    sections_preview = []
+    for section in template.sections:
+        keywords = DocumentGenerator._extract_keywords(section.title)
+        matched = []
+        for p in wiki_pages:
+            title = (p.get("title") or "").lower()
+            content = (p.get("content") or "").lower()
+            if any(kw in title or kw in content for kw in keywords):
+                matched.append({"slug": p.get("slug", ""), "title": p.get("title", "")})
+        if not matched:
+            type_map = {
+                "故障": "incident", "排查": "incident", "处置": "incident",
+                "操作": "runbook", "部署": "runbook", "配置": "service",
+                "架构": "concept",
+            }
+            target_type = next(
+                (v for k, v in type_map.items() if k in section.title), ""
+            )
+            if target_type:
+                matched = [
+                    {"slug": p.get("slug", ""), "title": p.get("title", "")}
+                    for p in wiki_pages
+                    if p.get("type") == target_type
+                ][:5]
+        sections_preview.append({
+            "title": section.title,
+            "section_type": section.section_type,
+            "required": section.required,
+            "matched_count": len(matched),
+            "matched_titles": [m["title"] for m in matched[:5]],
+        })
+
+    return {
+        "template_id": body.template_id,
+        "template_name": template.name,
+        "wiki_scope": body.wiki_scope,
+        "wiki_page_count": len(wiki_pages),
+        "organize_by": body.organize_by,
+        "sections": sections_preview,
+        "sections_total": len(template.sections),
+        "matched_total": sum(s["matched_count"] for s in sections_preview),
     }
 
 
@@ -163,16 +297,42 @@ async def output_doc_get(doc_id: str) -> dict:
 
 
 @router.get("/output/docs/{doc_id}/download")
-async def output_doc_download(doc_id: str):
-    """下载已生成文档"""
+async def output_doc_download(
+    doc_id: str,
+    format: str = "markdown",
+):
+    """下载已生成文档（P0-fix: 支持 markdown | docx | html 格式）"""
     generator = DocumentGenerator()
     doc = generator.get_document(doc_id)
     if doc is None:
         raise HTTPException(404, f"文档不存在: {doc_id}")
+    ext = ".md"
+    media_type = "text/markdown"
+    content: str | bytes = doc.content
+    if format == "docx":
+        try:
+            from app.export.exporter import ExportEngine
+
+            data = ExportEngine().to_docx(doc.title or doc_id, doc.content)
+            ext = ".docx"
+            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            content = data
+        except Exception:  # noqa: BLE001
+            format = "markdown"  # 降级
+    elif format == "html":
+        try:
+            from app.export.exporter import ExportEngine
+
+            data = ExportEngine().to_html(doc.title or doc_id, doc.content)
+            ext = ".html"
+            media_type = "text/html"
+            content = data
+        except Exception:  # noqa: BLE001
+            format = "markdown"  # 降级
     return PlainTextResponse(
-        content=doc.content,
-        media_type="text/markdown",
-        headers={"Content-Disposition": f"attachment; filename={doc_id}.md"},
+        content=content if isinstance(content, str) else content.decode("utf-8", errors="replace"),
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename={doc_id}{ext}"},
     )
 
 

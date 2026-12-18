@@ -123,6 +123,7 @@ class DocumentGenerator:
         custom_title: str = "",
         use_llm: bool = True,
         max_pages: int = 50,
+        organize_by: str = "template",
     ) -> GenerateResult:
         """生成标准化输出文档
 
@@ -133,6 +134,7 @@ class DocumentGenerator:
             custom_title: 自定义标题（覆盖自动生成）
             use_llm: 是否使用 LLM
             max_pages: 最大 Wiki 页面数（防止 token 溢出）
+            organize_by: 组织逻辑（template=按模板章节 / topic=按主题聚合 / structure=按文档结构）
 
         Returns:
             GenerateResult
@@ -149,11 +151,13 @@ class DocumentGenerator:
         if len(wiki_pages) > max_pages:
             wiki_pages = wiki_pages[:max_pages]
 
-        # 3. 构建章节结构描述
-        section_structure = self._build_section_structure(template.sections)
+        # 3. 构建章节结构描述（组织逻辑影响结构呈现）
+        section_structure = self._build_section_structure(
+            template.sections, organize_by=organize_by,
+        )
 
         # 4. 构建 Wiki 内容摘要
-        wiki_content = self._build_wiki_summary(wiki_pages)
+        wiki_content = self._build_wiki_summary(wiki_pages, organize_by=organize_by)
 
         # 5. 生成文档标题
         if custom_title:
@@ -395,10 +399,21 @@ class DocumentGenerator:
         return [title.lower()]
 
     def _build_section_structure(
-        self, sections: list[TemplateSection],
+        self, sections: list[TemplateSection], organize_by: str = "template",
     ) -> str:
-        """构建章节结构描述"""
-        lines: list[str] = []
+        """构建章节结构描述
+
+        P0-fix: organize_by 决定结构呈现方式：
+        - template: 严格按模板章节顺序
+        - topic: 按主题聚合（先按主题分组，组内再按模板章节）
+        - structure: 按文档逻辑结构重组（LLM 自行判断章节划分）
+        """
+        header = {
+            "template": "## 章节结构要求（严格按模板章节组织）",
+            "topic": "## 章节结构要求（按主题聚合组织：同一主题的页面内容集中呈现）",
+            "structure": "## 章节结构要求（按文档逻辑结构自主组织：无需严格遵循模板章节，按内容逻辑划分章节）",
+        }.get(organize_by, "## 章节结构要求")
+        lines = [header, ""]
         for i, s in enumerate(sections, 1):
             required = '必填' if s.required else '可选'
             type_label = {
@@ -415,29 +430,47 @@ class DocumentGenerator:
                 lines.append(f'   - 最多 {s.max_items} 条')
         return '\n'.join(lines)
 
-    def _build_wiki_summary(self, wiki_pages: list[dict]) -> str:
-        """构建 Wiki 内容摘要（供 LLM 使用）"""
+    def _build_wiki_summary(self, wiki_pages: list[dict], organize_by: str = "template") -> str:
+        """构建 Wiki 内容摘要（供 LLM 使用）
+
+        P0-fix: organize_by=topic 时按主题分组呈现，便于 LLM 按主题聚合编排。
+        """
+        # 按主题分组（topic 字段来自 topic-tree 语义映射）
+        if organize_by == "topic":
+            groups: dict[str, list[dict]] = {}
+            for p in wiki_pages:
+                topic = p.get("topic") or "未分组"
+                groups.setdefault(topic, []).append(p)
+            parts: list[str] = []
+            for topic, pages in groups.items():
+                parts.append(f'### 主题：{topic}（{len(pages)} 页）')
+                for p in pages:
+                    parts.append(self._format_wiki_page(p))
+                parts.append("")
+            return '\n'.join(parts)
+
         parts: list[str] = []
         for p in wiki_pages:
-            slug = p.get('slug', '')
-            title = p.get('title', slug)
-            ptype = p.get('type', 'concept')
-            tags = p.get('tags', [])
-            body = p.get('body_md', '') or p.get('content', '')
-            # 截断正文（每页最多 2000 字符）
-            if len(body) > 2000:
-                body = body[:2000] + '\n\n> [内容已截断...]'
-
-            parts.append(
-                f'---\n'
-                f'### {title}\n'
-                f'- slug: `{slug}`\n'
-                f'- type: {ptype}\n'
-                f'- tags: {", ".join(tags[:5])}\n\n'
-                f'{body}\n'
-            )
-
+            parts.append(self._format_wiki_page(p))
         return '\n'.join(parts)
+
+    @staticmethod
+    def _format_wiki_page(p: dict) -> str:
+        slug = p.get('slug', '')
+        title = p.get('title', slug)
+        ptype = p.get('type', 'concept')
+        tags = p.get('tags', [])
+        body = p.get('body_md', '') or p.get('content', '')
+        if len(body) > 2000:
+            body = body[:2000] + '\n\n> [内容已截断...]'
+        return (
+            f'---\n'
+            f'### {title}\n'
+            f'- slug: `{slug}`\n'
+            f'- type: {ptype}\n'
+            f'- tags: {", ".join(tags[:5])}\n\n'
+            f'{body}\n'
+        )
 
     def _build_sources(
         self,
