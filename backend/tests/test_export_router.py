@@ -69,11 +69,23 @@ class TestExport:
             json={
                 "title": "Test",
                 "content": "Hello",
+                "format": "xlsx",
+            },
+        )
+        # 真正无效的格式 → 400
+        assert r.status_code == 400
+
+    def test_export_pdf(self):
+        # PDF 导出（reportlab 可用时应成功）
+        r = client.post(
+            "/export",
+            json={
+                "title": "Test",
+                "content": "# Hello\n\n正文内容",
                 "format": "pdf",
             },
         )
-        # PDF may raise ValueError (400) or RuntimeError (500) depending on deps
-        assert r.status_code in (400, 500)
+        assert r.status_code in (200, 500)  # reportlab 不可用时 500
 
     def test_export_title_with_slash(self):
         r = client.post(

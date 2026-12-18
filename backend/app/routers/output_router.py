@@ -33,8 +33,8 @@ class GenerateRequest(BaseModel):
     wiki_scope: str = Field("all", description="Wiki 范围: all | topic | slugs")
     topic: str = Field("", description="主题名（wiki_scope=topic 时生效）")
     slugs: list[str] = Field(default_factory=list, description="指定页面 slug 列表（wiki_scope=slugs 时生效）")
-    # P0-fix: 输出格式（markdown | docx | html）
-    output_format: str = Field("markdown", description="输出格式: markdown | docx | html")
+    # P0-fix: 输出格式（markdown | docx | html | pdf | okf）
+    output_format: str = Field("markdown", description="输出格式: markdown | docx | html | pdf | okf")
     # P0-fix: 组织逻辑（template=按模板章节 / topic=按主题聚合 / structure=按文档结构）
     organize_by: str = Field("template", description="组织逻辑: template | topic | structure")
     # P0-fix: 输出目录（空则默认 data/output）
@@ -201,19 +201,25 @@ def _save_output(document, output_format: str) -> None:
     """按输出格式保存文档文件
 
     - markdown: 原 .md 文件（DocumentGenerator 已保存）
-    - docx/html: 额外导出对应格式文件
+    - docx/html/pdf/okf: 额外导出对应格式文件
     """
-    if output_format in ("docx", "html"):
+    if output_format in ("docx", "html", "pdf", "okf"):
         try:
-            from app.export.exporter import ExportEngine
+            from app.export.exporter import Exporter
 
-            engine = ExportEngine()
+            engine = Exporter()
             if output_format == "docx":
                 data = engine.to_docx(document.title, document.content)
                 path = document.file_path.replace(".md", ".docx")
-            else:
+            elif output_format == "html":
                 data = engine.to_html(document.title, document.content)
                 path = document.file_path.replace(".md", ".html")
+            elif output_format == "pdf":
+                data = engine.export(document.title, document.content, "pdf")[0]
+                path = document.file_path.replace(".md", ".pdf")
+            else:  # okf
+                data = engine.to_okf(document.title, document.content)
+                path = document.file_path.replace(".md", ".okf.md")
             with open(path, "wb") as f:
                 f.write(data)
             document.file_path = path
@@ -349,9 +355,9 @@ async def output_doc_download(
     content: str | bytes = doc.content
     if format == "docx":
         try:
-            from app.export.exporter import ExportEngine
+            from app.export.exporter import Exporter
 
-            data = ExportEngine().to_docx(doc.title or doc_id, doc.content)
+            data = Exporter().to_docx(doc.title or doc_id, doc.content)
             ext = ".docx"
             media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             content = data
@@ -359,11 +365,31 @@ async def output_doc_download(
             format = "markdown"  # 降级
     elif format == "html":
         try:
-            from app.export.exporter import ExportEngine
+            from app.export.exporter import Exporter
 
-            data = ExportEngine().to_html(doc.title or doc_id, doc.content)
+            data = Exporter().to_html(doc.title or doc_id, doc.content)
             ext = ".html"
             media_type = "text/html"
+            content = data
+        except Exception:  # noqa: BLE001
+            format = "markdown"  # 降级
+    elif format == "pdf":
+        try:
+            from app.export.exporter import Exporter
+
+            data = Exporter().export(doc.title or doc_id, doc.content, "pdf")[0]
+            ext = ".pdf"
+            media_type = "application/pdf"
+            content = data
+        except Exception:  # noqa: BLE001
+            format = "markdown"  # 降级（wkhtmltopdf 未安装时）
+    elif format == "okf":
+        try:
+            from app.export.exporter import Exporter
+
+            data = Exporter().to_okf(doc.title or doc_id, doc.content)
+            ext = ".okf.md"
+            media_type = "text/markdown"
             content = data
         except Exception:  # noqa: BLE001
             format = "markdown"  # 降级

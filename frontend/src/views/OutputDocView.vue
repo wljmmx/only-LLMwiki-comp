@@ -24,7 +24,7 @@ const selectedSlugs = ref<string[]>([])   // 人工筛选后保留的页面
 // ── 2. 模板与格式 ──
 const templateOptions = ref<{ label: string; value: string }[]>([])
 const selectedTemplate = ref<string | null>(null)
-const outputFormat = ref<'markdown' | 'docx' | 'html'>('markdown')
+const outputFormat = ref<'markdown' | 'docx' | 'html' | 'pdf' | 'okf'>('markdown')
 const organizeBy = ref<'template' | 'topic' | 'structure'>('template')
 const customTitle = ref('')
 const outputDir = ref('')  // P0-fix: 输出目录（可指定生成路径）
@@ -251,7 +251,7 @@ function downloadDoc(docId: string, format: string = 'markdown') {
   if (token) {
     const a = document.createElement('a')
     a.href = url
-    const ext = format === 'docx' ? 'docx' : format === 'html' ? 'html' : 'md'
+    const ext = format === 'docx' ? 'docx' : format === 'html' ? 'html' : format === 'pdf' ? 'pdf' : format === 'okf' ? 'okf.md' : 'md'
     a.download = `${docId}.${ext}`
     document.body.appendChild(a)
     a.click()
@@ -462,6 +462,8 @@ onMounted(() => {
               <n-radio value="markdown">Markdown</n-radio>
               <n-radio value="docx">Word (docx)</n-radio>
               <n-radio value="html">HTML</n-radio>
+              <n-radio value="pdf">PDF</n-radio>
+              <n-radio value="okf">OKF</n-radio>
             </n-radio-group>
           </n-space>
           <n-input

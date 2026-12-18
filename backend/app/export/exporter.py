@@ -306,6 +306,37 @@ class Exporter:
         text = re.sub(r"\[(.+?)\]\(.+?\)", r"\1", text)
         return text
 
+    def to_okf(
+        self,
+        title: str,
+        content: str,
+        *,
+        doc_type: str = "document",
+        resource: str = "",
+    ) -> bytes:
+        """导出为 OKF (Open Knowledge Format) v0.1 概念文件
+
+        P0-fix: 文档生成的 OKF 输出——给文档组装 OKF frontmatter
+        （type/title/description/resource/timestamp），正文保留 Markdown。
+        """
+        from app.knowledge.okf_adapter import normalize_frontmatter_for_okf
+
+        # 文档本身无 frontmatter，构造 meta
+        meta = {
+            "type": doc_type,
+            "title": title,
+        }
+        normalized = normalize_frontmatter_for_okf(meta, content, title)
+        if resource:
+            normalized["resource"] = resource
+
+        import yaml
+
+        clean = {k: v for k, v in normalized.items() if v is not None}
+        fm = yaml.safe_dump(clean, allow_unicode=True, sort_keys=False).strip()
+        okf_md = f"---\n{fm}\n---\n\n{content.strip()}\n"
+        return okf_md.encode("utf-8")
+
     def export(
         self,
         title: str,
@@ -319,6 +350,8 @@ class Exporter:
         """
         if fmt == "markdown" or fmt == "md":
             return self.to_markdown(title, content), "text/markdown", ".md"
+        elif fmt == "okf":
+            return self.to_okf(title, content), "text/markdown", ".md"
         elif fmt == "html":
             return self.to_html(title, content), "text/html", ".html"
         elif fmt == "text" or fmt == "txt":
@@ -437,7 +470,149 @@ class Exporter:
         return f"<table>{''.join(html_rows)}</table>"
 
     def _to_pdf(self, title: str, content: str) -> bytes:
-        """导出 PDF（需要 wkhtmltopdf）"""
+        """导出 PDF
+
+        优先 reportlab（含 CJK 字体支持，无需外部依赖），
+        降级 wkhtmltopdf（需要系统安装）。
+        """
+        # 方案 1：reportlab（内置中文字体 STSong-Light）
+        try:
+            import io
+
+            from reportlab.lib import colors
+            from reportlab.lib.enums import TA_LEFT
+            from reportlab.lib.pagesizes import A4
+            from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+            from reportlab.platypus import (
+                Paragraph,
+                SimpleDocTemplate,
+                Spacer,
+            )
+
+            pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+
+            buf = io.BytesIO()
+            doc = SimpleDocTemplate(
+                buf, pagesize=A4,
+                leftMargin=50, rightMargin=50, topMargin=60, bottomMargin=60,
+                title=title,
+            )
+
+            styles = getSampleStyleSheet()
+            h1 = ParagraphStyle(
+                "CnH1", parent=styles["Heading1"], fontName="STSong-Light",
+                fontSize=18, spaceAfter=12, textColor=colors.HexColor("#1a1a2e"),
+            )
+            h2 = ParagraphStyle(
+                "CnH2", parent=styles["Heading2"], fontName="STSong-Light",
+                fontSize=14, spaceBefore=12, spaceAfter=6,
+                textColor=colors.HexColor("#16213e"),
+            )
+            h3 = ParagraphStyle(
+                "CnH3", parent=styles["Heading3"], fontName="STSong-Light",
+                fontSize=12, spaceBefore=8, spaceAfter=4,
+                textColor=colors.HexColor("#0f3460"),
+            )
+            body = ParagraphStyle(
+                "CnBody", parent=styles["BodyText"], fontName="STSong-Light",
+                fontSize=10.5, leading=16, alignment=TA_LEFT,
+            )
+            quote = ParagraphStyle(
+                "CnQuote", parent=body, leftIndent=20, textColor=colors.HexColor("#555555"),
+            )
+
+            def esc(t: str) -> str:
+                return (
+                    t.replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                )
+
+            story: list = []
+            story.append(Paragraph(esc(title), h1))
+            story.append(Spacer(1, 6))
+
+            in_code = False
+            code_buf: list[str] = []
+            for raw_line in content.split("\n"):
+                line = raw_line.rstrip()
+                stripped = line.strip()
+
+                # 代码块
+                if stripped.startswith("```"):
+                    if in_code:
+                        story.append(Paragraph(
+                            "<pre>%s</pre>" % esc("\n".join(code_buf)),
+                            ParagraphStyle(
+                                "CnCode", parent=body, fontName="Helvetica",
+                                backColor=colors.HexColor("#f4f4f4"),
+                                borderPadding=6, fontSize=9, leading=13,
+                            ),
+                        ))
+                        code_buf = []
+                        in_code = False
+                    else:
+                        in_code = True
+                    continue
+                if in_code:
+                    code_buf.append(line)
+                    continue
+
+                # 标题
+                if stripped.startswith("### "):
+                    story.append(Paragraph(esc(stripped[4:]), h3))
+                    continue
+                if stripped.startswith("## "):
+                    story.append(Paragraph(esc(stripped[3:]), h2))
+                    continue
+                if stripped.startswith("# "):
+                    story.append(Paragraph(esc(stripped[2:]), h2))
+                    continue
+
+                # 引用
+                if stripped.startswith("> "):
+                    story.append(Paragraph(esc(stripped[2:]), quote))
+                    continue
+
+                # 列表
+                if stripped.startswith(("- ", "* ")):
+                    story.append(Paragraph("• " + esc(stripped[2:]), body))
+                    continue
+                m = re.match(r"^(\d+)\.\s+(.+)$", stripped)
+                if m:
+                    story.append(Paragraph(f"{m.group(1)}. {esc(m.group(2))}", body))
+                    continue
+
+                # 空行
+                if not stripped:
+                    continue
+
+                # 普通段落（表格行跳过——reportlab 表格解析成本高）
+                if stripped.startswith("|"):
+                    continue
+                story.append(Paragraph(esc(stripped), body))
+
+            if in_code and code_buf:
+                story.append(Paragraph(
+                    "<pre>%s</pre>" % esc("\n".join(code_buf)),
+                    ParagraphStyle(
+                        "CnCode", parent=body, fontName="Helvetica",
+                        backColor=colors.HexColor("#f4f4f4"),
+                        borderPadding=6, fontSize=9, leading=13,
+                    ),
+                ))
+
+            doc.build(story)
+            return buf.getvalue()
+
+        except ImportError:
+            pass  # reportlab 不可用 → 降级 wkhtmltopdf
+        except Exception:  # noqa: BLE001
+            logger.warning("pdf_reportlab_failed", exc_info=True)
+
+        # 方案 2：wkhtmltopdf（需要系统安装）
         try:
             import subprocess
             import tempfile
@@ -460,7 +635,7 @@ class Exporter:
             Path(pdf_path).unlink(missing_ok=True)
             return pdf_bytes
         except FileNotFoundError:
-            raise RuntimeError("PDF 导出需要安装 wkhtmltopdf: apt install wkhtmltopdf")
+            raise RuntimeError("PDF 导出失败：reportlab 与 wkhtmltopdf 均不可用")
         except Exception as e:
             raise RuntimeError(f"PDF 导出失败: {e}")
 
