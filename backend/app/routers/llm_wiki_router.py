@@ -629,15 +629,18 @@ _TOPIC_PATTERNS: list[tuple[str, list[str]]] = [
     ("合作伙伴结算子系统", ["合作伙伴结算", "结算子系统"]),
     ("CRM 系统", ["CRM", "crm"]),
     ("公众客户修理费", ["公众客户修理", "修理费", "publicCustomerRepair"]),
-    ("MySQL 主从同步", ["mysql", "MySQL", "主从同步", "主从"]),
+    ("MySQL 主从同步", ["mysql", "MySQL", "主从同步", "主从", "并行复制", "跳过错误", "show-slave", "slave", "复制状态", "主从延迟", "复制延迟"]),
     ("KPI 指标管理", ["KPI", "kpi"]),
-    ("装维结算", ["装维", "结算规则", "结算范围"]),
+    ("装维结算", ["装维", "结算规则", "结算范围", "跨网格单元", "批量回单", "排班结算", "结算规范", "结算逻辑", "工单分类", "单价场景"]),
     ("台账模板", ["台账模板", "台账"]),
     ("ACC 权限", ["ACC", "acc", "权限申请"]),
     ("ITSM 需求", ["ITSM", "itsm", "需求"]),
     ("OA 工作账号", ["OA", "oa", "工作账号"]),
-    ("API 规范", ["API", "api", "OpenAPI", "openapi", "RESTful"]),
-    ("系统接口", ["接口编号", "接口清单", "系统接口"]),
+    ("API 规范", ["API", "api", "OpenAPI", "openapi", "RESTful", "restful"]),
+    ("系统接口", ["接口编号", "接口清单", "系统接口", "接口总览", "接口列表", "接口管理"]),
+    ("中国电信 MSS", ["中国电信MSS", "MSS", "mss", "结算能力中心", "业务支持系统", "财辅数据平台", "管理费用结算"]),
+    ("数据模型与查询", ["资源模型", "主资源", "子资源", "sql语句", "语句分析", "数据查询"]),
+    ("故障排查手册", ["故障排查", "问题现象", "排查步骤", "常见原因", "解决方案", "troubleshooting", "故障", "io瓶颈", "磁盘", "网络延迟", "大事务"]),
 ]
 
 # 组内逻辑角色排序（服务 → 概念 → 操作 → 故障 → 实体）
@@ -656,6 +659,11 @@ async def llm_wiki_topic_tree() -> dict:
     pages = list_wiki_pages(limit=500)
     # 排除 index 页面
     content_pages = [p for p in pages if p.get("type", "") != "index-shard"]
+    # P0-fix: 排除测试残留页面（slug 前缀 test-/ver-/list-）
+    content_pages = [
+        p for p in content_pages
+        if not re.match(r"^(test-|ver-|list-)", p.get("slug", ""))
+    ]
 
     # 主题聚类
     topics: dict[str, list[dict]] = {}

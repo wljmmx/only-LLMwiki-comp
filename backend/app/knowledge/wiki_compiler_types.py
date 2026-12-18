@@ -141,6 +141,7 @@ class SectionTrace:
     llm_success: bool                   # LLM 是否成功
     processing_time_ms: float           # 处理耗时(ms)
     children_count: int                 # 子章节数
+    skipped: bool = False               # P0-fix: 是否为薄内容被跳过的章节碎片
 
 
 @dataclass

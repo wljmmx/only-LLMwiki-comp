@@ -3253,6 +3253,16 @@ H{level}
 
         count = 0
 
+        # P0-fix: 通用文档骨架章节黑名单——这些章节是文档结构的一部分，
+        # 不是独立知识页（内容已包含在父页面中），跳过建页避免主题树碎片节点
+        _STRUCTURAL_SECTION_NAMES = {
+            "综述", "编制说明", "适用范围", "版权", "解释权", "资料引用",
+            "版本说明", "版本号", "常见原因", "排查步骤", "解决方案",
+            "问题现象", "输入参数", "输出参数", "接口总览", "接口清单",
+            "接口列表", "概述", "背景", "目的", "术语", "术语表",
+            "缩略语", "参考资料", "附录", "修订记录", "修改记录",
+        }
+
         # P1 (K5): Phase 1 — 同级节点并行 LLM 编译
         # 收集需要 LLM 编译的节点，预分配 section_index 避免并发争用
         compile_nodes: list[dict] = []
@@ -3260,6 +3270,13 @@ H{level}
         for node in nodes:
             slug = node.get("slug")
             if slug and node.get("level", 1) <= 3:
+                # 通用骨架章节不建页（title 命中黑名单即跳过）
+                if (node.get("title", "") or "").strip() in _STRUCTURAL_SECTION_NAMES:
+                    logger.info(
+                        "wiki_skip_structural_section",
+                        slug=slug, title=node.get("title", ""),
+                    )
+                    continue
                 _section_index[0] += 1
                 node_section_indices[slug] = _section_index[0]
                 compile_nodes.append(node)
@@ -3320,6 +3337,10 @@ H{level}
                     count += child_count
                 continue
 
+            # P0-fix: 通用骨架章节跳过（与 Phase 1 黑名单一致）
+            if (title or "").strip() in _STRUCTURAL_SECTION_NAMES:
+                continue
+
             # 暂停检查（处理每个章节节点前）
             await _check_paused(pipeline_run_id)
 
@@ -3341,25 +3362,49 @@ H{level}
             if on_section_progress:
                 on_section_progress(title, level, "done" if llm_success else "failed")
 
-            # 收集管道追踪数据
-            if trace_buffer is not None:
-                trace_buffer.append(SectionTrace(
-                    title=title,
-                    level=level,
-                    slug=slug,
-                    raw_content=raw_content,
-                    raw_chars=raw_chars,
-                    compiled_content=body_md,
-                    compiled_chars=len(body_md),
-                    llm_success=llm_success,
-                    processing_time_ms=round(processing_time_ms, 1),
-                    children_count=len(node.get("children", [])),
-                ))
+            # P0-fix: 章节碎片过滤——有效内容 < 80 字符的章节跳过建页
+            # （"适用范围"/"版权"/"综述"等只有套话或一两句的章节不是独立知识页，
+            #   应并入父页面；避免主题树出现大量无信息量的碎片节点）
+            _sec_effective = re.sub(
+                r"^#+\s+", "", body_md, flags=re.MULTILINE)
+            _sec_effective = re.sub(r"\[\[.*?\]\]", "", _sec_effective)
+            _sec_effective = re.sub(r"^>\s+", "", _sec_effective, flags=re.MULTILINE)
+            _sec_effective = re.sub(r"来源.*$", "", _sec_effective, flags=re.MULTILINE)
+            _sec_effective = re.sub(r"---+$", "", _sec_effective)
+            _sec_effective = re.sub(r"\n{2,}", "\n", _sec_effective).strip()
+            if len(_sec_effective) < 80:
+                logger.info(
+                    "wiki_skip_thin_section",
+                    slug=slug, title=title,
+                    effective_len=len(_sec_effective),
+                )
+                if trace_buffer is not None:
+                    trace_buffer.append(SectionTrace(
+                        title=title, level=level, slug=slug,
+                        raw_content=raw_content, raw_chars=raw_chars,
+                        compiled_content=body_md, compiled_chars=len(body_md),
+                        llm_success=llm_success,
+                        processing_time_ms=round(processing_time_ms, 1),
+                        children_count=len(node.get("children", [])),
+                        skipped=True,
+                    ))
+                continue
+
+            # P0-fix: 章节类型判定——不再无差别 concept
+            # 含操作步骤 → runbook；含故障/问题 → incident；含接口清单 → service
+            _page_type = "concept"
+            _combined_text = raw_content + "\n" + body_md
+            if re.search(r"(操作步骤|操作指引|处理流程|申请流程|配置步骤|如何操作|步骤如下)", _combined_text):
+                _page_type = "runbook"
+            elif re.search(r"(故障|异常|报错|错误码|问题现象|排查)", _combined_text) and not re.search(r"(操作步骤|申请流程)", _combined_text):
+                _page_type = "incident"
+            elif re.search(r"(接口清单|接口列表|API清单|接口列表如下)", _combined_text):
+                _page_type = "service"
 
             page = WikiPage(
                 slug=slug,
                 title=title,
-                type="concept",
+                type=_page_type,
                 tags=[f"section-level-{level}", "document-structure"],
                 sources=[source_entry],
                 body_md=body_md,
