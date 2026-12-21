@@ -23,6 +23,7 @@ from app.config import get_settings
 from app.core.logging_config import setup_logging
 
 setup_logging()
+from app.routers.aiops_router import router as aiops_router
 from app.routers.anomaly_router import router as anomaly_router
 from app.routers.auth_router import router as auth_router
 from app.routers.backup_router import router as backup_router
@@ -343,6 +344,7 @@ _BUSINESS_ROUTERS: list[tuple[str, object]] = [
     ("changes", changes_router),
     ("topology", topology_router),
     ("runbook", runbook_router),
+    ("aiops", aiops_router),
     ("templates", templates_router),
     ("versions", versions_router),
     ("export", export_router),
