@@ -1,123 +1,338 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, h } from 'vue'
 import {
   NCard, NButton, NSpace, NStatistic, NGrid, NGi, NTag, NSpin,
-  NDataTable, NAlert, useMessage, type DataTableColumns,
+  NDataTable, NAlert, NSelect, NInput, NDescriptions, NDescriptionsItem,
+  useMessage, type DataTableColumns,
 } from 'naive-ui'
 import { getAuthToken } from '@/api/index'
 import PageHeader from '@/components/common/PageHeader.vue'
 
 const message = useMessage()
 const loading = ref(false)
-const warming = ref(false)
-const warmupResult = ref<any>(null)
-const cost = ref<any>(null)
-const costCols: DataTableColumns = [
-  { title: '后端', key: 'backend', width: 120 },
-  { title: '调用数', key: 'calls', width: 100 },
-  { title: 'Token', key: 'tokens', width: 120 },
-  { title: '费用($)', key: 'cost' },
-]
+const models = ref<any>(null)
+const stageConfig = ref<Record<string, any>>({})
+const recommendations = ref<any[]>([])
+const benchmarkResults = ref<any[]>([])
+const benchmarking = ref(false)
+const editStage = ref('')
+const editBackend = ref('')
+const editModel = ref('')
+const switchBackend = ref('ollama')
+const switchModel = ref('')
 
-async function warmup() {
-  warming.value = true
-  warmupResult.value = null
-  try {
-    const token = getAuthToken()
-    const resp = await fetch('/api/v1/aiops/ai/warmup', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: '{}',
-    })
-    if (resp.ok) {
-      warmupResult.value = await resp.json()
-      if (warmupResult.value.warmup?.success) {
-        message.success(`预热成功：${warmupResult.value.warmup.backend} · ${warmupResult.value.warmup.model}`)
-      } else {
-        message.error(`预热失败：${warmupResult.value.warmup?.error || '未知'}`)
-      }
-    }
-  } catch {
-    message.error('预热请求失败')
-  } finally {
-    warming.value = false
-  }
-}
-
-async function loadCost() {
+async function loadModels() {
   loading.value = true
   try {
     const token = getAuthToken()
-    const resp = await fetch('/api/v1/aiops/ai/cost', {
+    const resp = await fetch('/api/v1/aiops/models', {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
-    if (resp.ok) cost.value = await resp.json()
+    if (resp.ok) {
+      const d = await resp.json()
+      models.value = d
+      stageConfig.value = d.stage_config || {}
+    }
   } catch { /* silent */ } finally {
     loading.value = false
   }
 }
 
+async function loadRecommend() {
+  try {
+    const token = getAuthToken()
+    const resp = await fetch('/api/v1/aiops/models/recommend', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (resp.ok) {
+      const d = await resp.json()
+      recommendations.value = d.recommendations || []
+    }
+  } catch { /* silent */ }
+}
+
+async function doSwitchModel(backend: string, model: string) {
+  try {
+    const token = getAuthToken()
+    const resp = await fetch('/api/v1/aiops/models/switch', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ backend, model }),
+    })
+    if (resp.ok) {
+      const d = await resp.json()
+      if (d.error) {
+        message.error(d.error)
+      } else {
+        message.success(`已切换到 ${d.backend} / ${d.model}，需重启后端生效`)
+        await loadModels()
+      }
+    }
+  } catch {
+    message.error('切换请求失败')
+  }
+}
+
+async function updateStageConfig() {
+  if (!editStage.value || (!editBackend.value && !editModel.value)) return
+  try {
+    const token = getAuthToken()
+    const resp = await fetch('/api/v1/aiops/models/stage-config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ stage: editStage.value, backend: editBackend.value, model: editModel.value }),
+    })
+    if (resp.ok) {
+      message.success(`${editStage.value} 已配置`)
+      editBackend.value = ''
+      editModel.value = ''
+      await loadModels()
+    }
+  } catch {
+    message.error('配置请求失败')
+  }
+}
+
+async function runBenchmark() {
+  benchmarking.value = true
+  benchmarkResults.value = []
+  try {
+    const token = getAuthToken()
+    const resp = await fetch('/api/v1/aiops/models/benchmark', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        models: models.value?.backends?.ollama?.available_models?.slice(0, 5) || [],
+        prompt: '请用一句话总结运维知识管理的核心价值。',
+        max_tokens: 100,
+      }),
+    })
+    if (resp.ok) {
+      const d = await resp.json()
+      benchmarkResults.value = d.results || []
+      message.success(`基准测试完成：${d.tested} 个模型`)
+    }
+  } catch {
+    message.error('基准测试失败')
+  } finally {
+    benchmarking.value = false
+  }
+}
+
+const stageLabels: Record<string, string> = {
+  summary: '摘要模型',
+  compile: '编写/编译模型',
+  review: '审核校验模型',
+  classify: '段落分类模型',
+  qa: '问答模型',
+  doc_gen: '文档生成模型',
+}
+
+const stageCols: DataTableColumns = [
+  {
+    title: '阶段',
+    key: 'stage',
+    width: 140,
+    render(row: any) {
+      return h('span', { style: 'font-weight: 600' }, stageLabels[row.stage] || row.stage)
+    },
+  },
+  {
+    title: '后端',
+    key: 'backend',
+    width: 120,
+    render(row: any) {
+      return h(NTag, { type: 'info', size: 'small' }, { default: () => row.backend || '默认' })
+    },
+  },
+  {
+    title: '模型',
+    key: 'model',
+    width: 160,
+    render(row: any) {
+      return h('span', null, row.model || '默认')
+    },
+  },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 100,
+    render(row: any) {
+      return h(NButton, {
+        size: 'small',
+        quaternary: true,
+        type: 'primary',
+        onClick: () => { editStage.value = row.stage; editBackend.value = row.backend || ''; editModel.value = row.model || '' }
+      }, { default: () => '配置' })
+    },
+  },
+]
+
+const benchmarkCols: DataTableColumns = [
+  { title: '模型', key: 'model', width: 160 },
+  {
+    title: '可用',
+    key: 'available',
+    width: 80,
+    render(row: any) {
+      return h(NTag, { type: row.available ? 'success' : 'error', size: 'small' }, { default: () => row.available ? '是' : '否' })
+    },
+  },
+  { title: '响应(ms)', key: 'response_ms', width: 100 },
+  { title: '内容长度', key: 'content_len', width: 100 },
+  { title: '预览', key: 'preview', ellipsis: { tooltip: true } },
+]
+
+const recommendCols: DataTableColumns = [
+  { title: '场景', key: 'scenario', width: 200 },
+  { title: '建议后端', key: 'suggested_backend', width: 140 },
+  { title: '建议模型', key: 'suggested_model', width: 180 },
+  { title: '理由', key: 'reason', ellipsis: { tooltip: true } },
+  {
+    title: '可用',
+    key: 'available',
+    width: 80,
+    render(row: any) {
+      return h(NTag, { type: row.available ? 'success' : 'default', size: 'small' }, { default: () => row.available ? '是' : '否' })
+    },
+  },
+]
+
 onMounted(() => {
-  loadCost()
+  loadModels()
+  loadRecommend()
 })
 </script>
 
 <template>
   <div class="aiops-tuning-view">
-    <PageHeader title="AI 能力调优" subtitle="模型预热/连通测试/embedding 检查/成本监控" />
+    <PageHeader title="AI 能力调优" subtitle="模型管理/切换/多模型分工/性能测试/场景推荐" />
 
     <n-space vertical size="medium">
-      <n-card title="模型预热" size="small">
-        <n-space vertical>
-          <n-space justify="space-between" align="center">
-            <n-button type="primary" :loading="warming" @click="warmup">
-              一键预热 LLM 模型
+      <!-- 模型注册表 -->
+      <n-card title="模型注册表" size="small">
+        <n-spin :show="loading">
+          <n-descriptions v-if="models" :column="2" label-placement="left" bordered size="small">
+            <n-descriptions-item label="活跃后端">
+              <n-tag type="success">{{ models.active_backend }}</n-tag>
+            </n-descriptions-item>
+            <n-descriptions-item label="活跃模型">
+              {{ models.active_model }}
+            </n-descriptions-item>
+            <n-descriptions-item label="Embedding 模型">
+              {{ models.embedding_model }}
+            </n-descriptions-item>
+            <n-descriptions-item label="降级链">
+              <n-tag v-for="fb in models.fallback_backends" :key="fb" size="small" style="margin-right: 4px">
+                {{ fb }}
+              </n-tag>
+              <span v-if="!models.fallback_backends?.length" style="color: var(--n-text-color-3)">无</span>
+            </n-descriptions-item>
+          </n-descriptions>
+
+          <!-- Ollama 可用模型 -->
+          <n-card v-if="models?.backends?.ollama?.available_models?.length" title="Ollama 可用模型" size="small" style="margin-top: 12px">
+            <n-space>
+              <n-tag v-for="m in models.backends.ollama.available_models" :key="m" size="small" style="margin: 2px">
+                {{ m }}
+              </n-tag>
+            </n-space>
+          </n-card>
+
+          <!-- 模型切换 -->
+          <n-space style="margin-top: 12px">
+            <n-select
+              v-model:value="switchBackend"
+              :options="[
+                { label: 'Ollama (本地)', value: 'ollama' },
+                { label: 'vLLM (本地 GPU)', value: 'vllm' },
+                { label: 'OpenAI 兼容 (云端)', value: 'openai_compat' },
+              ]"
+              placeholder="选择后端"
+              style="width: 200px"
+              size="small"
+            />
+            <n-input
+              v-model:value="switchModel"
+              placeholder="模型名（空=默认）"
+              style="width: 200px"
+              size="small"
+            />
+            <n-button type="primary" size="small" @click="doSwitchModel(switchBackend, switchModel)">
+              切换模型
             </n-button>
-            <span style="font-size: 12px; color: var(--n-text-color-3)">
-              预热加载模型到内存，避免首次调用冷启动延迟
-            </span>
           </n-space>
-          <n-alert v-if="warmupResult" :type="warmupResult.warmup?.success ? 'success' : 'error'" :bordered="false">
-            <template v-if="warmupResult.warmup?.success">
-              预热成功：{{ warmupResult.warmup.backend }} · {{ warmupResult.warmup.model }}
-            </template>
-            <template v-else>
-              预热失败：{{ warmupResult.warmup?.error || '未知错误' }}
-            </template>
-            <br />
-            Embedding：
-            <n-tag :type="warmupResult.embedding?.available ? 'success' : 'warning'" size="small">
-              {{ warmupResult.embedding?.available ? '可用' : warmupResult.embedding?.note || '不可用' }}
-            </n-tag>
-          </n-alert>
-        </n-space>
+        </n-spin>
       </n-card>
 
-      <n-card title="AI 成本统计" size="small">
-        <n-spin :show="loading">
-          <n-grid :cols="3" :x-gap="16">
-            <n-gi>
-              <n-statistic label="总调用数" :value="cost?.total_calls || 0" />
-            </n-gi>
-            <n-gi>
-              <n-statistic label="总 Token" :value="cost?.total_tokens || 0" />
-            </n-gi>
-            <n-gi>
-              <n-statistic label="总成本($)" :value="cost?.total_cost || 0" />
-            </n-gi>
-          </n-grid>
-          <n-data-table
-            v-if="cost?.by_backend?.length"
-            :columns="costCols"
-            :data="cost.by_backend"
-            :bordered="false"
-            size="small"
-            style="margin-top: 12px"
-          />
-        </n-spin>
+      <!-- 多模型分工配置 -->
+      <n-card title="多模型分工配置" size="small">
+        <n-alert type="info" :bordered="false" style="margin-bottom: 12px">
+          为流程各阶段配置不同模型：摘要用快模型、编写用强模型、审核用精确模型，实现多模型分工/MoA。
+        </n-alert>
+        <n-data-table
+          :columns="stageCols"
+          :data="Object.entries(stageConfig).map(([stage, cfg]: any) => ({ stage, ...cfg }))"
+          :bordered="false"
+          size="small"
+        />
+        <n-card v-if="editStage" title="配置模型" size="small" style="margin-top: 12px">
+          <n-space align="center">
+            <span style="font-weight: 600">{{ stageLabels[editStage] || editStage }}</span>
+            <n-select
+              v-model:value="editBackend"
+              :options="[
+                { label: 'Ollama', value: 'ollama' },
+                { label: 'vLLM', value: 'vllm' },
+                { label: 'OpenAI 兼容', value: 'openai_compat' },
+              ]"
+              placeholder="后端"
+              style="width: 160px"
+              size="small"
+            />
+            <n-input v-model:value="editModel" placeholder="模型名（空=默认）" style="width: 200px" size="small" />
+            <n-button type="primary" size="small" @click="updateStageConfig">保存</n-button>
+            <n-button quaternary size="small" @click="editStage = ''">取消</n-button>
+          </n-space>
+        </n-card>
+      </n-card>
+
+      <!-- 模型性能基准测试 -->
+      <n-card title="模型性能基准测试" size="small">
+        <n-space align="center" style="margin-bottom: 12px">
+          <n-button type="primary" :loading="benchmarking" @click="runBenchmark">
+            一键测试 Ollama 模型
+          </n-button>
+          <span style="font-size: 12px; color: var(--n-text-color-3)">
+            测试响应时间/可用性/内容质量，为模型选择提供数据
+          </span>
+        </n-space>
+        <n-data-table
+          v-if="benchmarkResults.length"
+          :columns="benchmarkCols"
+          :data="benchmarkResults"
+          :bordered="false"
+          size="small"
+        />
+      </n-card>
+
+      <!-- 场景化模型推荐 -->
+      <n-card title="场景化模型推荐" size="small">
+        <n-data-table
+          :columns="recommendCols"
+          :data="recommendations"
+          :bordered="false"
+          size="small"
+        />
       </n-card>
     </n-space>
   </div>

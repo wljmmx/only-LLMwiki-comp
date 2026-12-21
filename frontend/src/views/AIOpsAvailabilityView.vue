@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, h } from 'vue'
 import {
   NCard, NButton, NSpace, NStatistic, NGrid, NGi, NTag, NSpin,
   NDescriptions, NDescriptionsItem, NAlert, useMessage,
@@ -9,182 +9,134 @@ import PageHeader from '@/components/common/PageHeader.vue'
 
 const message = useMessage()
 const loading = ref(false)
-const warming = ref(false)
-const availability = ref<any>(null)
-const cost = ref<any>(null)
+const infra = ref<any>(null)
 
-async function loadAvailability() {
+async function loadInfra() {
   loading.value = true
   try {
     const token = getAuthToken()
-    const resp = await fetch('/api/v1/aiops/ai-availability', {
+    const resp = await fetch('/api/v1/aiops/infra-health', {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
-    if (resp.ok) availability.value = await resp.json()
+    if (resp.ok) infra.value = await resp.json()
   } catch { /* silent */ } finally {
     loading.value = false
   }
 }
 
-async function loadCost() {
-  try {
-    const token = getAuthToken()
-    const resp = await fetch('/api/v1/aiops/ai/cost', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-    if (resp.ok) cost.value = await resp.json()
-  } catch { /* silent */ }
-}
-
-async function warmup() {
-  warming.value = true
-  try {
-    const token = getAuthToken()
-    const resp = await fetch('/api/v1/aiops/ai/warmup', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: '{}',
-    })
-    if (resp.ok) {
-      const d = await resp.json()
-      if (d.warmup?.success) {
-        message.success(`预热成功：${d.warmup.backend} · ${d.warmup.model}`)
-      } else {
-        message.error(`预热失败：${d.warmup?.error || '未知错误'}`)
-      }
-      await loadAvailability()
-    }
-  } catch {
-    message.error('预热请求失败')
-  } finally {
-    warming.value = false
-  }
-}
-
 onMounted(() => {
-  loadAvailability()
-  loadCost()
+  loadInfra()
+  setInterval(loadInfra, 30000) // 30s 自动刷新
 })
+import { onUnmounted } from 'vue'
+let timer: any
+onMounted(() => { timer = setInterval(loadInfra, 30000) })
+onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>
-  <div class="aiops-availability-view">
-    <PageHeader title="AI 可用性监控" subtitle="LLM 后端状态/响应时间/错误率/降级链/成本" />
+  <div class="aiops-infra-view">
+    <PageHeader title="AI 可用性" subtitle="基础设施健康 + LLM 后端连通 + 模型注册表" />
 
     <n-space vertical size="medium">
       <n-card size="small">
         <n-space justify="space-between" align="center">
-          <n-space>
-            <n-button type="primary" :loading="warming" @click="warmup">
-              模型预热
-            </n-button>
-            <n-button quaternary @click="loadAvailability">刷新检测</n-button>
-          </n-space>
-          <span style="font-size: 12px; color: var(--n-text-color-3)">
-            预热避免首次调用冷启动延迟
-          </span>
+          <n-button type="primary" @click="loadInfra">刷新检测</n-button>
+          <span style="font-size: 12px; color: var(--n-text-color-3)">每 30 秒自动刷新</span>
         </n-space>
       </n-card>
 
       <n-spin :show="loading">
-        <n-grid :cols="3" :x-gap="16" :y-gap="16">
-          <n-gi>
-            <n-card>
-              <n-statistic label="后端" :value="availability?.backend || '-'" />
-            </n-card>
-          </n-gi>
-          <n-gi>
-            <n-card>
-              <n-statistic label="模型" :value="availability?.model || '-'" />
-            </n-card>
-          </n-gi>
-          <n-gi>
-            <n-card>
-              <n-statistic label="可用性" :value="availability?.available ? '可用' : '不可用'">
+        <!-- 操作系统资源 -->
+        <n-card v-if="infra?.os" title="操作系统资源" size="small">
+          <n-grid :cols="4" :x-gap="16">
+            <n-gi>
+              <n-statistic label="CPU 使用率" :value="infra.os.cpu_percent + '%'">
                 <template #prefix>
-                  <span :style="{ color: availability?.available ? '#18a058' : '#d03050' }">●</span>
+                  <span :style="{ color: infra.os.cpu_percent > 80 ? '#d03050' : '#18a058' }">●</span>
                 </template>
               </n-statistic>
-            </n-card>
-          </n-gi>
-          <n-gi>
-            <n-card>
-              <n-statistic label="响应时间(ms)" :value="availability?.response_ms ?? '-'" />
-            </n-card>
-          </n-gi>
-          <n-gi>
-            <n-card>
-              <n-statistic label="错误率(%)" :value="availability?.metrics?.error_rate ?? 0" />
-            </n-card>
-          </n-gi>
-          <n-gi>
-            <n-card>
-              <n-statistic label="总调用数" :value="availability?.metrics?.calls_total ?? 0" />
-            </n-card>
-          </n-gi>
-        </n-grid>
-      </n-spin>
+            </n-gi>
+            <n-gi>
+              <n-statistic label="内存使用率" :value="infra.os.mem_percent + '%'">
+                <template #prefix>
+                  <span :style="{ color: infra.os.mem_percent > 80 ? '#d03050' : '#18a058' }">●</span>
+                </template>
+              </n-statistic>
+            </n-gi>
+            <n-gi>
+              <n-statistic label="内存(GB)" :value="`${infra.os.mem_used_gb} / ${infra.os.mem_total_gb}`" />
+            </n-gi>
+            <n-gi>
+              <n-statistic label="磁盘(GB)" :value="`${infra.os.disk_used_gb} / ${infra.os.disk_total_gb}`" />
+            </n-gi>
+          </n-grid>
+        </n-card>
 
-      <n-card v-if="availability" title="详细信息" size="small">
-        <n-descriptions :column="2" label-placement="left" bordered size="small">
-          <n-descriptions-item label="后端">
-            {{ availability.backend }}
-          </n-descriptions-item>
-          <n-descriptions-item label="模型">
-            {{ availability.model }}
-          </n-descriptions-item>
-          <n-descriptions-item label="响应时间">
-            {{ availability.response_ms }} ms
-          </n-descriptions-item>
-          <n-descriptions-item label="错误">
-            <n-tag :type="availability.error ? 'error' : 'success'">
-              {{ availability.error || '无错误' }}
-            </n-tag>
-          </n-descriptions-item>
-          <n-descriptions-item label="降级链">
-            <n-tag v-for="fb in availability.fallbacks" :key="fb" size="small" style="margin-right: 4px">
-              {{ fb }}
-            </n-tag>
-            <span v-if="!availability.fallbacks?.length" style="color: var(--n-text-color-3)">无</span>
-          </n-descriptions-item>
-          <n-descriptions-item label="并发限制">
-            {{ availability.concurrency_limit }}
-          </n-descriptions-item>
-          <n-descriptions-item label="编译并发">
-            {{ availability.compile_concurrency }}
-          </n-descriptions-item>
-        </n-descriptions>
-      </n-card>
-
-      <n-card v-if="cost" title="AI 成本统计" size="small">
-        <n-grid :cols="3" :x-gap="16">
-          <n-gi>
-            <n-statistic label="总调用数" :value="cost.total_calls || 0" />
-          </n-gi>
-          <n-gi>
-            <n-statistic label="总 Token" :value="cost.total_tokens || 0" />
-          </n-gi>
-          <n-gi>
-            <n-statistic label="总成本($)" :value="cost.total_cost || 0" />
-          </n-gi>
-        </n-grid>
-        <n-card v-if="cost.by_backend?.length" title="按后端分组" size="small" style="margin-top: 12px">
+        <!-- 数据库 -->
+        <n-card v-if="infra?.databases" title="数据库" size="small">
           <n-space>
-            <n-tag v-for="b in cost.by_backend" :key="b.backend" size="small">
-              {{ b.backend }}: {{ b.calls }} 调用 / ${{ b.cost }}
+            <n-tag v-for="(db, name) in infra.databases" :key="name" size="small">
+              {{ name }}: {{ db.size_mb }} MB
             </n-tag>
           </n-space>
         </n-card>
-      </n-card>
+
+        <!-- Neo4j -->
+        <n-card v-if="infra?.neo4j" title="Neo4j 图谱" size="small">
+          <n-space align="center">
+            <n-tag :type="infra.neo4j.available ? 'success' : 'error'">
+              {{ infra.neo4j.available ? '可用' : '不可用' }}
+            </n-tag>
+            <span v-if="infra.neo4j.available">
+              实体 {{ infra.neo4j.entities }} · 关系 {{ infra.neo4j.relations }}
+            </span>
+            <span v-else style="color: var(--n-text-color-3)">
+              {{ infra.neo4j.error || '连接失败' }}
+            </span>
+          </n-space>
+        </n-card>
+
+        <!-- LLM 后端 -->
+        <n-card v-if="infra?.llm" title="LLM 后端" size="small">
+          <n-space align="center">
+            <n-tag :type="infra.llm.available ? 'success' : 'error'">
+              {{ infra.llm.available ? '可用' : '不可用' }}
+            </n-tag>
+            <n-tag type="info">{{ infra.llm.backend }} · {{ infra.llm.model }}</n-tag>
+            <span v-if="infra.llm.available">
+              响应 {{ infra.llm.response_ms }} ms
+            </span>
+            <span v-else style="color: var(--n-text-color-3)">
+              {{ infra.llm.error || '连接失败' }}
+            </span>
+          </n-space>
+        </n-card>
+
+        <!-- 文件系统 -->
+        <n-card v-if="infra?.filesystem" title="文件系统" size="small">
+          <n-descriptions :column="2" label-placement="left" bordered size="small">
+            <n-descriptions-item label="数据目录">
+              {{ infra.filesystem.data_dir }}
+            </n-descriptions-item>
+            <n-descriptions-item label="上传目录">
+              {{ infra.filesystem.uploads_exists ? '存在' : '不存在' }}
+            </n-descriptions-item>
+            <n-descriptions-item label="图片附件数">
+              {{ infra.filesystem.media_count }}
+            </n-descriptions-item>
+            <n-descriptions-item label="输出目录">
+              {{ infra.filesystem.output_exists ? '存在' : '不存在' }}
+            </n-descriptions-item>
+          </n-descriptions>
+        </n-card>
+      </n-spin>
     </n-space>
   </div>
 </template>
 
 <style scoped>
-.aiops-availability-view {
+.aiops-infra-view {
   padding: 16px;
 }
 </style>
