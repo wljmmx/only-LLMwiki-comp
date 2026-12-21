@@ -476,12 +476,12 @@ def _stage_config_path() -> Path:
 def _load_stage_config() -> dict:
     """读取按阶段分工配置"""
     defaults = {
-        "summary": {"backend": "", "model": ""},       # 摘要模型
-        "compile": {"backend": "", "model": ""},       # 编写/编译模型
-        "review": {"backend": "", "model": ""},        # 审核校验模型
-        "classify": {"backend": "", "model": ""},      # 段落分类模型
-        "qa": {"backend": "", "model": ""},           # 问答模型
-        "doc_gen": {"backend": "", "model": ""},       # 文档生成模型
+        "summary": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},       # 摘要模型
+        "compile": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},       # 编写/编译模型
+        "review": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},        # 审核校验模型
+        "classify": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},      # 段落分类模型
+        "qa": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},           # 问答模型
+        "doc_gen": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},       # 文档生成模型
     }
     try:
         p = _stage_config_path()
@@ -544,10 +544,18 @@ async def aiops_model_switch(body: ModelSwitchRequest) -> dict:
         return {"error": str(e)[:200]}
 
 
+@router.get("/aiops/models/stage-config", dependencies=[Depends(verify_token)])
+async def aiops_stage_config_get() -> dict:
+    """读取按阶段分工配置（摘要/编写/审核/分类/问答/文档生成）"""
+    return {"stage_config": _load_stage_config()}
+
+
 class StageConfigUpdate(BaseModel):
     stage: str = Field(..., description="阶段: summary|compile|review|classify|qa|doc_gen")
     backend: str = Field("", description="后端（空=用全局默认）")
     model: str = Field("", description="模型名（空=用后端默认）")
+    temperature: float = Field(-1, description="采样温度（-1=用默认）")
+    max_tokens: int = Field(-1, description="生成 token 上限（-1=用默认）")
 
 
 @router.post("/aiops/models/stage-config", dependencies=[Depends(verify_token)])
@@ -556,11 +564,19 @@ async def aiops_stage_config_update(body: StageConfigUpdate) -> dict:
 
     维护人员为流程各阶段配置不同模型（摘要用快模型、编写用强模型、
     审核用精确模型），实现多模型分工/MoA。
+    温度/max_tokens 等参数也可按阶段调整。
     """
     config = _load_stage_config()
     if body.stage not in config:
         return {"error": f"无效阶段: {body.stage}，可选: {list(config.keys())}"}
-    config[body.stage] = {"backend": body.backend, "model": body.model}
+    entry = config[body.stage]
+    entry["backend"] = body.backend
+    entry["model"] = body.model
+    # P0-fix: 阶段级参数（温度/token 上限），-1 表示用默认
+    if body.temperature >= 0:
+        entry["temperature"] = body.temperature
+    if body.max_tokens > 0:
+        entry["max_tokens"] = body.max_tokens
     try:
         _stage_config_path().write_text(
             json.dumps(config, ensure_ascii=False, indent=2),
@@ -575,34 +591,53 @@ async def aiops_stage_config_update(body: StageConfigUpdate) -> dict:
 
 class BenchmarkRequest(BaseModel):
     models: list[str] = Field(..., description="待测模型名列表")
+    backend: str = Field("ollama", description="后端: ollama | vllm | openai_compat")
     prompt: str = Field("请用一句话总结运维知识管理的核心价值。", description="测试 prompt")
     max_tokens: int = Field(100, description="生成 token 上限")
+    temperature: float = Field(0.3, description="采样温度")
+
+
+def _build_benchmark_client(backend: str, model_name: str):
+    """按后端构建测试客户端（P0-fix: 支持 ollama/vllm/openai_compat 全后端）"""
+    from app.config import get_settings
+    from app.core.llm.router import _build_raw_client
+
+    settings = get_settings()
+    client = _build_raw_client(backend, settings)
+    # 覆盖模型名（_build_raw_client 用全局默认模型）
+    if backend == "ollama":
+        client._model = model_name
+    elif backend == "vllm":
+        client._model = model_name
+    else:  # openai_compat
+        client._model = model_name
+    return client
 
 
 @router.post("/aiops/models/benchmark", dependencies=[Depends(verify_token)])
 async def aiops_model_benchmark(body: BenchmarkRequest) -> dict:
-    """模型性能基准测试——多模型对比延迟/响应质量
+    """模型性能基准测试——多模型对比延迟/响应质量（P0-fix: 支持全后端）
 
-    维护人员测试候选模型：响应时间、输出长度、是否可用，
+    维护人员测试候选模型（ollama/vllm/openai_compat）：响应时间、
+    输出长度、是否可用、参数可调（temperature/max_tokens），
     为模型选择提供数据支撑。
     """
-    from app.config import get_settings
     from app.core.llm import ChatMessage
 
-    settings = get_settings()
+    valid_backends = {"ollama", "vllm", "openai_compat"}
+    if body.backend not in valid_backends:
+        return {"error": f"无效后端: {body.backend}，可选: {valid_backends}"}
+
     results = []
     for model_name in body.models[:5]:  # 最多 5 个
-        entry = {"model": model_name, "available": False}
+        entry = {"model": model_name, "backend": body.backend, "available": False}
         try:
-            # 直接构建 Ollama 客户端测试指定模型
-            from app.core.llm.ollama import OllamaClient
-
-            client = OllamaClient(settings)
-            client._model = model_name
+            client = _build_benchmark_client(body.backend, model_name)
             t0 = time.monotonic()
             resp = await client.chat(
                 messages=[ChatMessage(role="user", content=body.prompt)],
                 max_tokens=body.max_tokens,
+                temperature=body.temperature,
             )
             elapsed = round(time.monotonic() - t0, 2)
             entry.update({
@@ -611,11 +646,13 @@ async def aiops_model_benchmark(body: BenchmarkRequest) -> dict:
                 "response_ms": int(elapsed * 1000),
                 "content_len": len(resp.text or ""),
                 "preview": (resp.text or "")[:120],
+                "temperature": body.temperature,
+                "max_tokens": body.max_tokens,
             })
         except Exception as e:
             entry["error"] = str(e)[:150]
         results.append(entry)
-    return {"results": results, "tested": len(results)}
+    return {"results": results, "tested": len(results), "backend": body.backend}
 
 
 # ── 场景化模型推荐 ──

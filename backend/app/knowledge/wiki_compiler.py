@@ -179,16 +179,49 @@ class WikiCompiler:
         system: str | None = None,
         temperature: float = 0.3,
         timeout: float | None = None,
+        stage: str = "compile",
     ) -> str:
         """统一 LLM 调用入口（S3: 带重试机制，最多 3 次）
 
         使用 LLMConcurrencyController 全局限流，防止本地部署过载。
         添加 asyncio.wait_for 超时保护，防止 LLM 调用无限挂起。
+
+        P0-fix: stage 参数支持多模型分工——若该阶段配置了专属模型
+        （aiops_stage_config.json），用专属客户端，否则用全局 self.llm。
         """
         messages: list[ChatMessage] = []
         if system:
             messages.append(ChatMessage(role="system", content=system))
         messages.append(ChatMessage(role="user", content=prompt))
+
+        # P0-fix: 按阶段选择 LLM 客户端（多模型分工/MoA）
+        llm_client = self.llm
+        stage_temperature = temperature
+        stage_max_tokens = None
+        try:
+            from app.core.llm import get_stage_llm_client
+
+            stage_client = get_stage_llm_client(stage)
+            if stage_client is not None and stage_client is not self.llm:
+                llm_client = stage_client
+                logger.info("stage_model_inject", stage=stage)
+            # P0-fix: 阶段级参数覆盖（温度/token 上限）
+            import json as _json
+            from pathlib import Path
+
+            _stage_cfg_path = (
+                Path(__file__).parent.parent.parent / "data" / "aiops_stage_config.json"
+            )
+            if _stage_cfg_path.exists():
+                _stage_cfg = _json.loads(_stage_cfg_path.read_text(encoding="utf-8"))
+                _entry = _stage_cfg.get(stage, {})
+                if isinstance(_entry, dict):
+                    if _entry.get("temperature", -1) >= 0:
+                        stage_temperature = float(_entry["temperature"])
+                    if _entry.get("max_tokens", -1) > 0:
+                        stage_max_tokens = int(_entry["max_tokens"])
+        except Exception:
+            pass
 
         # 超时配置：优先使用参数，其次用 settings，默认 900s（15分钟，本地大模型推理较慢）
         call_timeout = timeout or getattr(self.settings, 'llm_call_timeout', 900)
@@ -204,10 +237,10 @@ class WikiCompiler:
                 ):
                     # 使用 asyncio.wait_for 包裹 LLM 调用，防止无限挂起
                     resp = await asyncio.wait_for(
-                        self.llm.chat(
+                        llm_client.chat(
                             messages=messages,
-                            temperature=temperature,
-                            max_tokens=self.settings.llm_max_tokens,
+                            temperature=stage_temperature,
+                            max_tokens=stage_max_tokens or self.settings.llm_max_tokens,
                         ),
                         timeout=call_timeout,
                     )
@@ -4536,7 +4569,7 @@ H{level}
             new_body=new_body[:3000],
         )
         try:
-            resp = await self._llm_complete(prompt, temperature=0.1)
+            resp = await self._llm_complete(prompt, temperature=0.1, stage="review")
             if not resp:
                 return []
             data = _parse_json_response(resp)
