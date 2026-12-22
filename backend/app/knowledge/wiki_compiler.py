@@ -3601,7 +3601,8 @@ H{level}
 2. 在首次提及相关概念/服务/主机时，用 [[kebab-case-slug]] 形式建链
 3. 不要编造未在原文中出现的具体数值
 4. 保留原文的表格和代码块格式
-5. 使用合适的标题层级（从 ## 开始）"""
+5. 使用合适的标题层级（从 ## 开始）
+6. **图片必须原样保留**：原文中的图片引用（![...](media/doc-xxx/image_NNN.png)）必须原样保留在输出中，不得删除、改写路径或替换为文字描述。图片路径中的 doc_id 和文件名不可改动。图片是文档重要组成部分，需结合上下文说明图片展示的内容。"""
 
         user_prompt = f"""请把以下文档章节编译为一个 wiki 页面。
 
@@ -3624,8 +3625,9 @@ H{level}
 1. 严格按概念页骨架输出 Markdown 章节（## 概述、## 原理、## 应用场景、## 来源）
 2. 在首次提及相关概念时，用 [[kebab-case-slug]] 形式建链
 3. 保留原文中的表格和代码块
-4. 「## 来源」章节引用本页来源即可
-5. 标题用 `# {title}` 起首"""
+4. **图片引用必须原样保留**：![alt](media/doc-xxx/image_NNN.png) 格式不变，不得省略或改写路径
+5. 「## 来源」章节引用本页来源即可
+6. 标题用 `# {title}` 起首"""
 
         cache_key = self._get_llm_cache_key(content_text, system_prompt, user_prompt)
         if cache_key in self._llm_cache:
@@ -3640,6 +3642,10 @@ H{level}
         try:
             text = await self._llm_complete(user_prompt, system=system_prompt, temperature=0.2)
             result = self._strip_codefence(text).strip()
+            # P0-fix: 编译后处理——修正 LLM 改写的图片路径
+            # LLM 可能把 media/doc-xxx/image_NNN.png 改写为 media/path/image.png 等占位符，
+            # 用原文中的真实图片路径替换修正
+            result = self._fix_image_paths(result, content_text)
             # P1: LRU 淘汰 — 缓存超限时移除最旧条目
             if len(self._llm_cache) >= self._CACHE_MAX_SIZE:
                 remove_count = max(1, self._CACHE_MAX_SIZE // 10)
@@ -3650,6 +3656,36 @@ H{level}
         except Exception as e:
             logger.error("llm_compile_section_llm_error", title=title, error=str(e))
             return self._build_section_body(node, parent_slug)
+
+    @staticmethod
+    def _fix_image_paths(compiled: str, original: str) -> str:
+        """修正编译结果中被 LLM 改写的图片路径（P0-fix）
+
+        LLM 可能把原文的 media/doc-xxx/image_NNN.png 改写为
+        media/path/image.png 等占位符，此函数用原文的真实图片路径替换修正。
+        """
+        import re
+
+        # 原文中的真实图片路径集合
+        orig_paths = set(re.findall(r"media/\S+?\.\w+", original))
+        if not orig_paths:
+            return compiled
+
+        # 编译结果中所有图片引用
+        def _replace_path(m: re.Match) -> str:
+            prefix = m.group(1)  # ![alt](
+            path = m.group(2)  # 路径
+            suffix = m.group(3)  # )
+            # 路径已是原文中的真实路径 → 保留
+            if path in orig_paths:
+                return m.group(0)
+            # 占位路径 → 用原文第一个未使用的真实路径替换
+            for real in sorted(orig_paths):
+                if real not in compiled[: m.start()]:
+                    return f"{prefix}{real}{suffix}"
+            return m.group(0)
+
+        return re.sub(r"(!\[[^\]]*\]\()([^)]+)(\))", _replace_path, compiled)
 
     def _render_elements_to_text(self, elements: list[dict]) -> str:
         """将元素列表渲染为纯文本"""

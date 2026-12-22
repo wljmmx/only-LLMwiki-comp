@@ -134,6 +134,68 @@ const canSave = computed(
   () => props.canEdit !== false && isDirty.value && !saving.value,
 )
 
+// ────────── 左右 diff 对比（P0-fix: 文本编辑对比视图） ──────────
+
+type EditorMode = 'edit' | 'preview' | 'diff'
+const editorMode = ref<EditorMode>('edit')
+
+interface DiffLine {
+  type: 'same' | 'added' | 'removed'
+  left: string
+  right: string
+}
+
+/** 行级 diff（基于 LCS 简化实现：逐行比对） */
+const diffLines = computed<DiffLine[]>(() => {
+  const oldLines = props.content.split('\n')
+  const newLines = editingContent.value.split('\n')
+  // 简易 LCS diff
+  const result: DiffLine[] = []
+  const m = oldLines.length
+  const n = newLines.length
+  // dp 表
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    new Array(n + 1).fill(0),
+  )
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = oldLines[i] === newLines[j]
+        ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1])
+    }
+  }
+  let i = 0
+  let j = 0
+  while (i < m && j < n) {
+    if (oldLines[i] === newLines[j]) {
+      result.push({ type: 'same', left: oldLines[i], right: newLines[j] })
+      i++
+      j++
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      result.push({ type: 'removed', left: oldLines[i], right: '' })
+      i++
+    } else {
+      result.push({ type: 'added', left: '', right: newLines[j] })
+      j++
+    }
+  }
+  while (i < m) {
+    result.push({ type: 'removed', left: oldLines[i], right: '' })
+    i++
+  }
+  while (j < n) {
+    result.push({ type: 'added', left: '', right: newLines[j] })
+    j++
+  }
+  return result
+})
+
+const diffStats = computed(() => {
+  const added = diffLines.value.filter((l) => l.type === 'added').length
+  const removed = diffLines.value.filter((l) => l.type === 'removed').length
+  return { added, removed }
+})
+
 async function handleSave() {
   if (!canSave.value) return
   saving.value = true
@@ -443,6 +505,75 @@ function handleWikilinkSelect(value: string) {
 
     <!-- P1-5: body 编辑 + wikilink 补全 -->
     <div class="editor-body">
+      <!-- P0-fix: 编辑/预览/对比 三模式切换 -->
+      <div class="mode-toggle">
+        <NButton
+          size="tiny"
+          :type="editorMode === 'edit' ? 'primary' : 'default'"
+          quaternary
+          @click="editorMode = 'edit'"
+        >
+          编辑
+        </NButton>
+        <NButton
+          size="tiny"
+          :type="editorMode === 'preview' ? 'primary' : 'default'"
+          quaternary
+          @click="editorMode = 'preview'"
+        >
+          预览
+        </NButton>
+        <NButton
+          size="tiny"
+          :type="editorMode === 'diff' ? 'primary' : 'default'"
+          quaternary
+          @click="editorMode = 'diff'"
+        >
+          对比
+          <span v-if="editorMode === 'diff' && isDirty" class="diff-stats">
+            +{{ diffStats.added }} -{{ diffStats.removed }}
+          </span>
+        </NButton>
+      </div>
+
+      <!-- 对比模式：左右 diff -->
+      <div v-if="editorMode === 'diff'" class="diff-view">
+        <div class="diff-pane">
+          <div class="pane-label">
+            原文（版本 {{ version ?? '?' }}）
+          </div>
+          <div class="diff-content">
+            <div
+              v-for="(line, idx) in diffLines"
+              :key="idx"
+              class="diff-line"
+              :class="`diff-line--${line.type}`"
+            >
+              <span class="diff-line-no">{{ idx + 1 }}</span>
+              <span class="diff-line-text">{{ line.left }}</span>
+            </div>
+          </div>
+        </div>
+        <div class="diff-pane">
+          <div class="pane-label">
+            修改后
+          </div>
+          <div class="diff-content">
+            <div
+              v-for="(line, idx) in diffLines"
+              :key="idx"
+              class="diff-line"
+              :class="`diff-line--${line.type}`"
+            >
+              <span class="diff-line-no">{{ idx + 1 }}</span>
+              <span class="diff-line-text">{{ line.right }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 编辑/预览模式 -->
+      <template v-else>
       <div class="editor-pane">
         <div class="pane-label">
           正文 Markdown
@@ -506,6 +637,7 @@ function handleWikilinkSelect(value: string) {
           <div class="preview-content" v-html="previewHtml"></div>
         </NCard>
       </div>
+      </template>
     </div>
 
     <div class="editor-footer">
@@ -575,6 +707,75 @@ function handleWikilinkSelect(value: string) {
 
 .editor-draft :deep(.draft-actions) {
   flex-shrink: 0;
+}
+
+/* P0-fix: 模式切换 + 左右 diff 对比 */
+.mode-toggle {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.diff-stats {
+  margin-left: 6px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.diff-view {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.diff-pane {
+  border: 1px solid var(--n-border-color, #e5e7eb);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.diff-content {
+  max-height: 480px;
+  overflow-y: auto;
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.diff-line {
+  display: flex;
+  padding: 0 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-line-no {
+  flex-shrink: 0;
+  width: 32px;
+  text-align: right;
+  padding-right: 8px;
+  color: var(--n-text-color-3, #9ca3af);
+  user-select: none;
+}
+
+.diff-line-text {
+  flex: 1;
+}
+
+.diff-line--added {
+  background: rgba(24, 160, 88, 0.12);
+}
+
+.diff-line--added .diff-line-text {
+  color: #18a058;
+}
+
+.diff-line--removed {
+  background: rgba(208, 48, 80, 0.12);
+}
+
+.diff-line--removed .diff-line-text {
+  color: #d03050;
 }
 
 /* P1-5: frontmatter 结构化表单 */
