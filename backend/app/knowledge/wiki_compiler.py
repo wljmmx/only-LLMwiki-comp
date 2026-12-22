@@ -2328,6 +2328,9 @@ H{level}
 
         result = response_text.strip()
 
+        # P0-fix: 编译后图片路径修正 + 缺失图片注入
+        result = self._fix_image_paths(result, para_content)
+
         # 处理流式回调（模拟 chunk 输出）
         if on_chunk and result:
             chunk_size = max(50, len(result) // 5)
@@ -3636,7 +3639,8 @@ H{level}
                 record_business_metric("llm_cache_hits_total", cache_type="compile_section")
             except Exception:  # noqa: BLE001
                 pass
-            return self._llm_cache[cache_key]
+            # P0-fix: 缓存命中也执行图片修正（缓存可能存的是旧版未修正结果）
+            return self._fix_image_paths(self._llm_cache[cache_key], content_text)
 
         logger.info("llm_cache_miss", method="compile_section", title=title)
         try:
@@ -3659,33 +3663,53 @@ H{level}
 
     @staticmethod
     def _fix_image_paths(compiled: str, original: str) -> str:
-        """修正编译结果中被 LLM 改写的图片路径（P0-fix）
+        """编译后图片路径修正 + 缺失图片注入（P0-fix: 确保 100% 图片保留）
 
-        LLM 可能把原文的 media/doc-xxx/image_NNN.png 改写为
-        media/path/image.png 等占位符，此函数用原文的真实图片路径替换修正。
+        1. 修正 LLM 改写的图片路径（media/path/image.png → media/doc-xxx/image_NNN.png）
+        2. 注入编译结果中完全缺失的图片（从原文按顺序补充）
         """
         import re
 
-        # 原文中的真实图片路径集合
-        orig_paths = set(re.findall(r"media/\S+?\.\w+", original))
+        # 原文中的真实图片路径（按出现顺序）
+        orig_paths = re.findall(r"media/\S+?\.\w+", original)
         if not orig_paths:
             return compiled
 
-        # 编译结果中所有图片引用
+        # 编译结果中已有的图片路径
+        compiled_paths = set(re.findall(r"media/\S+?\.\w+", compiled))
+        real_set = set(orig_paths)
+
+        # 1. 修正编译结果中的非真实路径（占位符 → 真实路径）
+        used = set()
         def _replace_path(m: re.Match) -> str:
-            prefix = m.group(1)  # ![alt](
-            path = m.group(2)  # 路径
-            suffix = m.group(3)  # )
-            # 路径已是原文中的真实路径 → 保留
-            if path in orig_paths:
+            prefix = m.group(1)
+            path = m.group(2)
+            suffix = m.group(3)
+            if path in real_set:
+                used.add(path)
                 return m.group(0)
             # 占位路径 → 用原文第一个未使用的真实路径替换
-            for real in sorted(orig_paths):
-                if real not in compiled[: m.start()]:
+            for real in orig_paths:
+                if real not in used and real not in compiled_paths:
+                    used.add(real)
                     return f"{prefix}{real}{suffix}"
             return m.group(0)
 
-        return re.sub(r"(!\[[^\]]*\]\()([^)]+)(\))", _replace_path, compiled)
+        compiled = re.sub(r"(!\[[^\]]*\]\()([^)]+)(\))", _replace_path, compiled)
+
+        # 2. 注入编译结果中完全缺失的图片（按原文顺序追加到末尾）
+        missing = [p for p in orig_paths if p not in set(re.findall(r"media/\S+?\.\w+", compiled))]
+        if missing:
+            # 找编译结果中最后一个段落位置，在末尾追加缺失图片
+            inject_lines = ["\n\n## 附：原文图片\n"]
+            for path in missing:
+                # 从原文提取 alt 文本
+                alt_m = re.search(r"!\[([^\]]*)\]\(" + re.escape(path), original)
+                alt = alt_m.group(1) if alt_m else ""
+                inject_lines.append(f"![{alt}]({path})")
+            compiled = compiled.rstrip() + "\n".join(inject_lines) + "\n"
+
+        return compiled
 
     def _render_elements_to_text(self, elements: list[dict]) -> str:
         """将元素列表渲染为纯文本"""
