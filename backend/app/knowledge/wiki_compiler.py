@@ -3711,6 +3711,54 @@ H{level}
 
         return compiled
 
+    def _inject_missing_images(self, page: "WikiPage", md_to_save: str) -> str:
+        """Page-level image completion - ensure 100% image retention (P0-fix)
+
+        Extract doc_id from page sources, read original content, extract
+        all image paths, check images already in page body, inject missing.
+        """
+        import re
+
+        doc_ids = []
+        for s in page.sources:
+            if isinstance(s, dict) and s.get("doc_id"):
+                doc_ids.append(s["doc_id"])
+        if not doc_ids:
+            return md_to_save
+
+        all_orig_imgs = []
+        for doc_id in doc_ids:
+            try:
+                raw = self.store.read_content(doc_id)
+                if raw:
+                    imgs = re.findall(r"(media/\S+?\.\w+)", raw)
+                    all_orig_imgs.extend(imgs)
+            except Exception:
+                pass
+        if not all_orig_imgs:
+            return md_to_save
+
+        body_imgs = set(re.findall(r"(media/\S+?\.\w+)", md_to_save))
+        missing = [img for img in all_orig_imgs if img not in body_imgs]
+        if not missing:
+            return md_to_save
+
+        inject_lines = ["\n\n## Appendix: Original Images\n"]
+        for path in missing:
+            alt = ""
+            for doc_id in doc_ids:
+                try:
+                    raw = self.store.read_content(doc_id)
+                    if raw:
+                        alt_m = re.search(r"!\[([^\]]*)\]\(" + re.escape(path), raw)
+                        if alt_m:
+                            alt = alt_m.group(1)
+                            break
+                except Exception:
+                    pass
+            inject_lines.append(f"![{alt}]({path})")
+        return md_to_save.rstrip() + "\n".join(inject_lines) + "\n"
+
     def _render_elements_to_text(self, elements: list[dict]) -> str:
         """将元素列表渲染为纯文本"""
         lines = []
@@ -4540,6 +4588,9 @@ H{level}
             else:
                 md_to_save = self._render_page_md(page, is_new=True)
                 outcome = "created"
+
+        # P0-fix: page-level image completion - ensure 100% image retention
+        md_to_save = self._inject_missing_images(page, md_to_save)
 
         save_result = self.vc.save_version(
             doc_key=doc_key,
