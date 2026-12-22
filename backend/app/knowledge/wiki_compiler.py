@@ -205,7 +205,7 @@ class WikiCompiler:
             if stage_client is not None and stage_client is not self.llm:
                 llm_client = stage_client
                 logger.info("stage_model_inject", stage=stage)
-            # P0-fix: 阶段级参数覆盖（温度/token 上限）
+            # P0-fix: 阶段级参数覆盖（温度/token 上限/思考模式）
             import json as _json
             from pathlib import Path
 
@@ -220,6 +220,12 @@ class WikiCompiler:
                         stage_temperature = float(_entry["temperature"])
                     if _entry.get("max_tokens", -1) > 0:
                         stage_max_tokens = int(_entry["max_tokens"])
+                    # P0-fix: 思考模式（-1=全局默认，0=关闭，1=开启）
+                    _think_cfg = _entry.get("think", -1)
+                    if _think_cfg in (0, 1):
+                        # OllamaClient 的 think 是实例属性，直接覆盖
+                        if hasattr(llm_client, "_think"):
+                            llm_client._think = bool(_think_cfg)
         except Exception:
             pass
 

@@ -19,12 +19,13 @@ const editStage = ref('')
 const editBackend = ref('')
 const editModel = ref('')
 const editTemp = ref(0.3)
-const editMaxTokens = ref(100)
+const editMaxTokens = ref(4096)
+const editThink = ref(-1)
 const switchBackend = ref('ollama')
 const switchModel = ref('')
 const benchBackend = ref<'ollama' | 'vllm' | 'openai_compat'>('ollama')
 const benchTemp = ref(0.3)
-const benchMaxTokens = ref(100)
+const benchMaxTokens = ref(4096)
 
 async function loadModels() {
   loading.value = true
@@ -97,6 +98,7 @@ async function updateStageConfig() {
         model: editModel.value,
         temperature: editTemp.value,
         max_tokens: editMaxTokens.value,
+        think: editThink.value,
       }),
     })
     if (resp.ok) {
@@ -104,7 +106,8 @@ async function updateStageConfig() {
       editBackend.value = ''
       editModel.value = ''
       editTemp.value = 0.3
-      editMaxTokens.value = 100
+      editMaxTokens.value = 4096
+      editThink.value = -1
       await loadModels()
     }
   } catch {
@@ -207,6 +210,16 @@ const stageCols: DataTableColumns = [
     },
   },
   {
+    title: '思考',
+    key: 'think',
+    width: 80,
+    render(row: any) {
+      if (row.think === 0) return h(NTag, { type: 'error', size: 'small' }, { default: () => '关闭' })
+      if (row.think === 1) return h(NTag, { type: 'success', size: 'small' }, { default: () => '开启' })
+      return h('span', { style: 'color: var(--n-text-color-3)' }, '默认')
+    },
+  },
+  {
     title: '操作',
     key: 'actions',
     width: 100,
@@ -215,7 +228,7 @@ const stageCols: DataTableColumns = [
         size: 'small',
         quaternary: true,
         type: 'primary',
-        onClick: () => { editStage.value = row.stage; editBackend.value = row.backend || ''; editModel.value = row.model || ''; editTemp.value = row.temperature ?? 0.3; editMaxTokens.value = row.max_tokens ?? 100 }
+        onClick: () => { editStage.value = row.stage; editBackend.value = row.backend || ''; editModel.value = row.model || ''; editTemp.value = row.temperature ?? 0.3; editMaxTokens.value = row.max_tokens ?? 4096; editThink.value = row.think ?? -1 }
       }, { default: () => '配置' })
     },
   },
@@ -344,8 +357,18 @@ onMounted(() => {
               size="small"
             />
             <n-input v-model:value="editModel" placeholder="模型名（空=默认）" style="width: 180px" size="small" />
+            <n-select
+              v-model:value="editThink"
+              :options="[
+                { label: '思考:默认', value: -1 },
+                { label: '思考:关闭', value: 0 },
+                { label: '思考:开启', value: 1 },
+              ]"
+              style="width: 120px"
+              size="small"
+            />
             <n-input-number v-model:value="editTemp" :min="0" :max="2" :step="0.1" placeholder="温度" style="width: 110px" size="small" />
-            <n-input-number v-model:value="editMaxTokens" :min="16" :max="4096" :step="16" placeholder="Max tokens" style="width: 130px" size="small" />
+            <n-input-number v-model:value="editMaxTokens" :min="16" :max="8192" :step="16" placeholder="Max tokens" style="width: 130px" size="small" />
             <n-button type="primary" size="small" @click="updateStageConfig">保存</n-button>
             <n-button quaternary size="small" @click="editStage = ''">取消</n-button>
           </n-space>

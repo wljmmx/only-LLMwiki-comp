@@ -476,18 +476,22 @@ def _stage_config_path() -> Path:
 def _load_stage_config() -> dict:
     """读取按阶段分工配置"""
     defaults = {
-        "summary": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},       # 摘要模型
-        "compile": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},       # 编写/编译模型
-        "review": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},        # 审核校验模型
-        "classify": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},      # 段落分类模型
-        "qa": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},           # 问答模型
-        "doc_gen": {"backend": "", "model": "", "temperature": -1, "max_tokens": -1},       # 文档生成模型
+        "summary": {"backend": "", "model": "", "temperature": -1, "max_tokens": 4096, "think": -1},       # 摘要模型
+        "compile": {"backend": "", "model": "", "temperature": -1, "max_tokens": 4096, "think": -1},       # 编写/编译模型
+        "review": {"backend": "", "model": "", "temperature": -1, "max_tokens": 4096, "think": -1},        # 审核校验模型
+        "classify": {"backend": "", "model": "", "temperature": -1, "max_tokens": 4096, "think": -1},      # 段落分类模型
+        "qa": {"backend": "", "model": "", "temperature": -1, "max_tokens": 4096, "think": -1},           # 问答模型
+        "doc_gen": {"backend": "", "model": "", "temperature": -1, "max_tokens": 8192, "think": -1},     # 文档生成模型（长文本）
     }
     try:
         p = _stage_config_path()
         if p.exists():
             data = json.loads(p.read_text(encoding="utf-8"))
-            defaults.update(data)
+            # P0-fix: 逐阶段逐键合并——旧配置文件缺 temperature/max_tokens/think
+            # 键时保留 defaults（4096/默认），而非整体覆盖丢失默认值
+            for stage, entry in data.items():
+                if stage in defaults and isinstance(entry, dict):
+                    defaults[stage].update(entry)
     except Exception:
         pass
     return defaults
@@ -556,6 +560,7 @@ class StageConfigUpdate(BaseModel):
     model: str = Field("", description="模型名（空=用后端默认）")
     temperature: float = Field(-1, description="采样温度（-1=用默认）")
     max_tokens: int = Field(-1, description="生成 token 上限（-1=用默认）")
+    think: int = Field(-1, description="思考模式（-1=用全局默认，0=关闭，1=开启）")
 
 
 @router.post("/aiops/models/stage-config", dependencies=[Depends(verify_token)])
@@ -564,7 +569,7 @@ async def aiops_stage_config_update(body: StageConfigUpdate) -> dict:
 
     维护人员为流程各阶段配置不同模型（摘要用快模型、编写用强模型、
     审核用精确模型），实现多模型分工/MoA。
-    温度/max_tokens 等参数也可按阶段调整。
+    温度/max_tokens/思考模式等参数也可按阶段调整。
     """
     config = _load_stage_config()
     if body.stage not in config:
@@ -572,11 +577,13 @@ async def aiops_stage_config_update(body: StageConfigUpdate) -> dict:
     entry = config[body.stage]
     entry["backend"] = body.backend
     entry["model"] = body.model
-    # P0-fix: 阶段级参数（温度/token 上限），-1 表示用默认
+    # P0-fix: 阶段级参数（温度/token 上限/思考模式），-1 表示用默认
     if body.temperature >= 0:
         entry["temperature"] = body.temperature
     if body.max_tokens > 0:
         entry["max_tokens"] = body.max_tokens
+    if body.think >= 0:
+        entry["think"] = body.think
     try:
         _stage_config_path().write_text(
             json.dumps(config, ensure_ascii=False, indent=2),
