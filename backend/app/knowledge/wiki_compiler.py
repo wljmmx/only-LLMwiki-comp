@@ -3714,10 +3714,11 @@ H{level}
     def _inject_missing_images(self, page: "WikiPage", md_to_save: str) -> str:
         """Page-level image completion - ensure 100% image retention (P0-fix)
 
-        Extract doc_id from page sources, read original content, extract
-        all image paths, check images already in page body, inject missing.
+        Read parse_result from document store (contains markdown with image paths),
+        extract all image paths, check images already in page body, inject missing.
         """
         import re
+        import json as _json
 
         doc_ids = []
         for s in page.sources:
@@ -3726,13 +3727,23 @@ H{level}
         if not doc_ids:
             return md_to_save
 
+        # Read parse_result from document store (markdown text with image paths)
         all_orig_imgs = []
         for doc_id in doc_ids:
             try:
-                raw = self.store.read_content(doc_id)
-                if raw:
-                    imgs = re.findall(r"(media/\S+?\.\w+)", raw)
-                    all_orig_imgs.extend(imgs)
+                doc = self.store.get(doc_id)
+                if doc:
+                    parse_result = doc.get("parse_result")
+                    if parse_result:
+                        pr = _json.loads(parse_result) if isinstance(parse_result, str) else parse_result
+                        # Extract text from parse_result elements
+                        pr_text = ""
+                        if isinstance(pr, dict):
+                            for elem in pr.get("elements", []):
+                                c = elem.get("content", "") if isinstance(elem, dict) else ""
+                                pr_text += c + "\n"
+                        imgs = re.findall(r"(media/\S+?\.\w+)", pr_text)
+                        all_orig_imgs.extend(imgs)
             except Exception:
                 pass
         if not all_orig_imgs:
@@ -3748,12 +3759,20 @@ H{level}
             alt = ""
             for doc_id in doc_ids:
                 try:
-                    raw = self.store.read_content(doc_id)
-                    if raw:
-                        alt_m = re.search(r"!\[([^\]]*)\]\(" + re.escape(path), raw)
-                        if alt_m:
-                            alt = alt_m.group(1)
-                            break
+                    doc = self.store.get(doc_id)
+                    if doc:
+                        parse_result = doc.get("parse_result")
+                        if parse_result:
+                            pr = _json.loads(parse_result) if isinstance(parse_result, str) else parse_result
+                            pr_text = ""
+                            if isinstance(pr, dict):
+                                for elem in pr.get("elements", []):
+                                    c = elem.get("content", "") if isinstance(elem, dict) else ""
+                                    pr_text += c + "\n"
+                            alt_m = re.search(r"!\[([^\]]*)\]\(" + re.escape(path), pr_text)
+                            if alt_m:
+                                alt = alt_m.group(1)
+                                break
                 except Exception:
                     pass
             inject_lines.append(f"![{alt}]({path})")
