@@ -112,7 +112,7 @@ class Settings(BaseSettings):
     # Neo4j
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
-    neo4j_password: str = "password"
+    neo4j_password: str = "opskg123"
 
     # GraphStore 查询缓存 TTL（秒）
     # 减少重复 Neo4j 只读查询的开销；写操作会全量失效缓存（一致性优先）

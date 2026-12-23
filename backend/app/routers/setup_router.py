@@ -168,7 +168,7 @@ class GenerateCommandRequest(BaseModel):
     ollama_model: str = "qwen2.5:7b"
     vllm_base_url: str = "http://host.docker.internal:8000"
     vllm_model: str = "Qwen2.5-14B-Instruct"
-    neo4j_password: str = "password"
+    neo4j_password: str = "opskg123"
     enable_auth: bool = False
     api_token: str = ""
     bootstrap_admin_user: str = "admin"
