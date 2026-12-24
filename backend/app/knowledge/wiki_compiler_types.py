@@ -129,6 +129,8 @@ class WikiCompileResult:
     # 步骤 6: 编译后实体抽取结果
     compiled_entities: list = field(default_factory=list)
     compiled_entities_count: int = 0
+    # extract 阶段抽取的实体（供 extract_compiled 阶段去重）
+    entities: list = field(default_factory=list)
 
 
 @dataclass

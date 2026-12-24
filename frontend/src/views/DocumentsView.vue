@@ -26,7 +26,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import type { UploadFileInfo } from 'naive-ui'
-import { listDocuments, deleteDocument, parseDocument, getDocumentContent, searchDocuments, getPipelineStatus, compileToWiki } from '@/api/documents'
+import { listDocuments, deleteDocument, parseDocument, getDocumentContent, searchDocuments, getPipelineStatus, compileToWiki, submitBatchCompile, getBatchCompileStatus } from '@/api/documents'
 import { getCompileTrace, recompileSection, updateWikiPage } from '@/api/wiki'
 import { formatFileSize, formatDateTime as formatDateTimeUtil } from '@/utils/format'
 import type { DocumentMeta, CompileTraceResponse, SectionTrace } from '@/types/api'
@@ -383,20 +383,32 @@ async function handleBatchDelete() {
   }
 }
 
-// P1-14: 批量编译为 Wiki（调用非流式 compileToWiki API）
+// P1-14: 批量编译为 Wiki（服务端批量端点：限流并发 + 进度轮询）
 async function handleBatchCompile() {
   const ids = [...checkedRowKeys.value]
   if (ids.length === 0) return
   batchLoading.value = true
   try {
-    const results = await Promise.allSettled(ids.map((id) => compileToWiki(id)))
-    const failed = results.filter((r) => r.status === 'rejected')
-    if (failed.length === 0) {
-      message.success(`成功编译 ${ids.length} 个文档`)
-    } else if (failed.length === ids.length) {
-      message.error('批量编译全部失败')
-    } else {
-      message.warning(`批量编译部分失败：成功 ${ids.length - failed.length} / 失败 ${failed.length}`)
+    // 提交批量任务（服务端 semaphore 限流并发，避免压垮 Ollama）
+    const { job_id } = await submitBatchCompile(ids)
+    message.info(`批量编译已提交（${ids.length} 个文档），正在处理...`)
+    // 轮询进度（2s 间隔，最长 30 分钟）
+    const maxPoll = 900
+    for (let i = 0; i < maxPoll; i++) {
+      await new Promise((r) => setTimeout(r, 2000))
+      const job = await getBatchCompileStatus(job_id)
+      if (job.status === 'done' || job.status === 'partial' || job.status === 'error') {
+        const okCount = job.results.filter((r) => r.ok).length
+        if (job.status === 'done') {
+          message.success(`批量编译完成：成功 ${okCount} / ${job.total}`)
+        } else {
+          message.warning(`批量编译部分完成：成功 ${okCount} / ${job.total}（失败 ${job.total - okCount}）`)
+        }
+        break
+      }
+      if (i % 15 === 14) {
+        message.info(`批量编译进行中：${job.completed} / ${job.total}`)
+      }
     }
     checkedRowKeys.value = []
     fetchDocuments()

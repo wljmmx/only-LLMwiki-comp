@@ -212,12 +212,12 @@ class GraphStore:
         return data
 
     def upsert_relation(self, rel: GraphRelation) -> dict:
-        """创建或更新关系"""
+        """创建或更新关系（P2 fix: 用 MERGE 替代 MATCH，目标实体不存在时自动创建）"""
         with self.driver.session() as session:
             result = session.run(
                 """
-                MATCH (a:Entity {name: $from_name})
-                MATCH (b:Entity {name: $to_name})
+                MERGE (a:Entity {name: $from_name})
+                MERGE (b:Entity {name: $to_name})
                 MERGE (a)-[r:$rel_type]->(b)
                 SET r += $properties,
                     r.source_doc_id = $source_doc_id,

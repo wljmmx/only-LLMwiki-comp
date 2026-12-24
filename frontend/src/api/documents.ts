@@ -57,6 +57,37 @@ export function parseDocument(fmt: string, formData: FormData) {
   })
 }
 
+// ── 批量编译（服务端限流并发 + 进度轮询）──
+export interface BatchCompileItem {
+  doc_id: string
+  ok: boolean
+  pages_created: number
+  pages_updated: number
+  error: string
+  elapsed_s?: number
+}
+
+export interface BatchCompileJob {
+  job_id: string
+  status: 'queued' | 'running' | 'done' | 'partial' | 'error'
+  total: number
+  completed: number
+  results: BatchCompileItem[]
+}
+
+/** 提交批量编译任务（立即返回 job_id，后台并发处理） */
+export function submitBatchCompile(docIds: string[], force = true) {
+  return api.post<unknown, { job_id: string; total: number; status: string }>(
+    '/llm-wiki/batch-compile',
+    { doc_ids: docIds, force },
+  )
+}
+
+/** 查询批量编译任务进度 */
+export function getBatchCompileStatus(jobId: string) {
+  return api.get<unknown, BatchCompileJob>(`/llm-wiki/batch-compile/${jobId}`)
+}
+
 // P3-3: 流水线状态
 export interface PipelineStepStatus {
   name: string

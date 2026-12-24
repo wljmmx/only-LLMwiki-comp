@@ -843,6 +843,8 @@ class WikiCompiler:
                 })
                 _update_step("extract", "done")
                 _track("extract", "output", serialize_extraction_result(extraction))
+                # P1 fix: populate result.entities from extraction for extract_compiled dedup
+                result.entities = list(extraction.auto_accepted_entities) + list(extraction.review_entities)
                 if _check_cancel():
                     _emit(ProgressEventType.STEP_DONE, {"step": "cancelled", "message": "编译已取消"})
                     cancel_pause(pipeline_run_id)
@@ -857,6 +859,8 @@ class WikiCompiler:
                     _finish_run("error")
                     return result
                 extraction = deserialize_extraction_result(extract_output)
+                # P1 fix: populate result.entities from loaded extraction
+                result.entities = list(extraction.auto_accepted_entities) + list(extraction.review_entities)
                 _emit(ProgressEventType.STEP_DONE, {
                     "step": "extract", "skipped": True,
                     "message": f"从 run {pipeline_run_id} 加载 extract 产物（{len(extraction.entities)} 实体）",
@@ -4327,11 +4331,12 @@ H{level}
 
         Wiki → Graph 双向同步：
         - 创建/更新对应的 GraphEntity 节点
+        - P2 fix: 从 [[wikilink]] 提取关系并创建 GraphRelation 边
         - 图不可用时静默降级，不影响编译流程
         - P0-3: 失败时记录 Prometheus 指标 + 限频警告日志
         """
         try:
-            from app.knowledge.graph_store import GraphEntity, get_graph_store
+            from app.knowledge.graph_store import GraphEntity, GraphRelation, get_graph_store
 
             store = get_graph_store()
             entity = GraphEntity(
@@ -4348,6 +4353,38 @@ H{level}
                 confidence=1.0,  # wiki 页面已确认
             )
             store.upsert_entity(entity)
+
+            # P2 fix: 从 wikilink 提取关系
+            try:
+                body = page.body_md or ""
+                import re as _re
+                wikilinks = _re.findall(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]', body)
+                rel_count = 0
+                for target_slug in wikilinks[:30]:  # 限制每页最多 30 条关系
+                    target_slug = target_slug.strip()
+                    if not target_slug or target_slug == page.slug:
+                        continue
+                    try:
+                        rel = GraphRelation(
+                            relation_type="references",
+                            from_entity=page.title,
+                            to_entity=target_slug,
+                            confidence=0.8,
+                            source_doc_id=page.source_doc_id,
+                        )
+                        store.upsert_relation(rel)
+                        rel_count += 1
+                    except Exception:
+                        pass
+                if rel_count > 0:
+                    logger.info(
+                        "wiki_graph_relations_synced",
+                        slug=page.slug,
+                        relations=rel_count,
+                    )
+            except Exception:
+                pass  # 关系抽取失败不影响节点同步
+
             logger.info(
                 "wiki_graph_synced",
                 slug=page.slug,

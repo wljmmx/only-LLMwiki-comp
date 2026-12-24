@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import traceback
 from contextlib import asynccontextmanager
@@ -36,6 +37,7 @@ from app.routers.extraction_router import router as extraction_router
 from app.routers.graph_router import router as graph_router
 from app.routers.ldap_router import router as ldap_router
 from app.routers.llm_wiki_router import router as llm_wiki_router
+from app.routers.batch_router import router as batch_router
 from app.routers.mcp_router import router as mcp_router
 from app.routers.oidc_router import router as oidc_router
 from app.routers.okf_router import router as okf_router
@@ -280,15 +282,29 @@ except Exception as _e:  # noqa: BLE001
 
 @app.get("/health")
 async def health() -> dict[str, object]:
-    """Liveness 探针：返回实例元数据与依赖状态。
+    """Liveness 探针：进程存活即 ok（秒级返回，不查 DB）。
 
-    - `status` ∈ `ok | degraded | down`
-    - 任一依赖不可达 → degraded；全部不可达 → down
-    - HTTP 200 表示进程存活，K8s 不会重启
+    - 连接池隔离：liveness 只确认进程存活，避免编译期间 SQLite 写锁
+      阻塞 DB 读检查导致探针超时（K8s liveness 语义：进程活着即可）。
+    - DB/依赖检查在 /ready（readiness）中执行。
     """
-    from app.ha import collect_health
+    from datetime import datetime, timezone
 
-    return collect_health()
+    from app.ha import _STARTUP_TIME, get_instance_id
+
+    try:
+        started = datetime.fromisoformat(_STARTUP_TIME)
+        uptime = round((datetime.now(timezone.utc) - started).total_seconds(), 2)
+    except Exception:  # noqa: BLE001
+        uptime = 0.0
+
+    return {
+        "status": "ok",
+        "instance_id": get_instance_id(),
+        "deployment_mode": "standalone",
+        "uptime_seconds": uptime,
+        "started_at": _STARTUP_TIME,
+    }
 
 
 @app.get("/ready")
@@ -338,6 +354,7 @@ _BUSINESS_ROUTERS: list[tuple[str, object]] = [
     ("review", review_router),
     ("wiki", wiki_router),
     ("llm-wiki", llm_wiki_router),
+    ("batch", batch_router),
     ("graph", graph_router),
     ("extraction", extraction_router),
     ("events", events_router),

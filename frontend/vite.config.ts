@@ -15,6 +15,7 @@ export default defineConfig({
     },
   },
   server: {
+    host: '0.0.0.0', // 外部浏览器可访问（局域网）
     port: 5173,
     proxy: {
       // P1-5: API 版本化 — /api/v1 优先，同时保留 /api 向后兼容
