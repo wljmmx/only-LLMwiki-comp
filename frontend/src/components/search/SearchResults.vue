@@ -93,8 +93,8 @@ function handleResultClick(item: SearchResult): void {
         >
           <div class="card-header">
             <span class="result-title">{{ item.title }}</span>
-          <NTag :type="getScoreType(item.combined_score ?? item.score)" size="small">
-            匹配度 {{ formatScore(item.combined_score ?? item.score) }}
+          <NTag :type="getScoreType(item.score)" size="small">
+            匹配度 {{ formatScore(item.score) }}
           </NTag>
           </div>
           <p class="result-snippet" v-html="highlightSnippet(item.snippet, query)"></p>

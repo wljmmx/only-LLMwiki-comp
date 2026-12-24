@@ -525,7 +525,7 @@ onMounted(() => {
         <n-divider style="margin: 12px 0" />
         <div v-for="(s, i) in structurePreview.sections" :key="i" class="section-row">
           <div class="section-title">
-            {{ i + 1 }}. {{ s.title }}
+            {{ Number(i) + 1 }}. {{ s.title }}
             <n-tag size="tiny" :type="s.required ? 'primary' : 'default'">
               {{ s.required ? '必填' : '可选' }}
             </n-tag>

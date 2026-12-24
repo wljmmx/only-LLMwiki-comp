@@ -39,7 +39,7 @@ const expandedKeys = ref<string[]>([])
 const allExpanded = ref(true)
 
 // P0: 初始化展开所有
-function initExpandAll(keys: string[]) {
+function initExpandAll(keys: string[] = []) {
   expandedKeys.value = keys
   allExpanded.value = true
 }

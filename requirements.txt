@@ -28,7 +28,7 @@ beautifulsoup4==4.15.0
     #   markdownify
     #   markitdown
     #   unstructured
-certifi==2026.6.17
+# certifi (auto-resolved by markitdown/requests)
     # via
     #   httpcore
     #   httpx

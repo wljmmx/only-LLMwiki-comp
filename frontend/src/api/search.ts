@@ -1,5 +1,5 @@
 import api from './index'
-import type { SearchResponse, SearchStats } from '@/types/api'
+import type { SearchResponse, SearchStats, AskResponse } from '@/types/api'
 
 export function searchKnowledge(q: string, limit = 20) {
   return api
@@ -8,7 +8,7 @@ export function searchKnowledge(q: string, limit = 20) {
       ...res,
       // 后端返回 doc_id / combined_score，统一映射为前端 SearchResult 字段
       results: (res.results || []).map((r) => {
-        const raw = r as Record<string, unknown>
+        const raw = r as unknown as Record<string, unknown>
         return {
           ...r,
           id: (raw.doc_id as string) || (raw.id as string) || '',
