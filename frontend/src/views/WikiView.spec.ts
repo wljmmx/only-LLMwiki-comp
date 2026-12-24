@@ -22,6 +22,7 @@ vi.mock('@/api/wiki', () => ({
   getWikiBacklinks: vi.fn(),
   deleteWikiPage: vi.fn(),
   getWikiHeadingTree: vi.fn().mockResolvedValue({ heading_tree: [] }),
+  getWikiTopicTree: vi.fn().mockResolvedValue({ topics: [] }),
 }))
 
 // P1-12a: mock vue-router useRoute（可覆盖 route.query.slug）
@@ -67,7 +68,7 @@ vi.mock('@/components/wiki/WikiHeadingTree.vue', () => ({
   default: { name: 'WikiHeadingTree', template: '<div class="wiki-heading-tree-stub" />' },
 }))
 
-import { listWikiPages, getWikiPage, getWikiBacklinks } from '@/api/wiki'
+import { listWikiPages, getWikiPage, getWikiBacklinks, getWikiTopicTree, getWikiHeadingTree } from '@/api/wiki'
 import WikiView from '@/views/WikiView.vue'
 import '@/test/setup'
 
@@ -87,6 +88,9 @@ describe('WikiView.vue', () => {
     pinia = createPinia()
     setActivePinia(pinia)
     vi.clearAllMocks()
+    // 重新设置 mockResolvedValue（clearAllMocks 会清除实现）
+    ;(getWikiTopicTree as any).mockResolvedValue({ topics: [] })
+    ;(getWikiHeadingTree as any).mockResolvedValue({ heading_tree: [] })
     mockRoute.query = {}
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })

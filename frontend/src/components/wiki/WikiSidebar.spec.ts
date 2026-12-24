@@ -25,6 +25,7 @@ describe('components/wiki/WikiSidebar.vue — 侧栏页面树', () => {
     return mount(WikiSidebar, {
       props: {
         pages: PAGES,
+        topicGroups: [],
         treeLoading: false,
         selectedKey: null,
         treeSearchText: '',
@@ -34,17 +35,22 @@ describe('components/wiki/WikiSidebar.vue — 侧栏页面树', () => {
     })
   }
 
-  it('type 分组：treeData 含 type-{type} 父节点，计数正确', () => {
+  it('type 分组：treeData 含 type-{type} 父节点，计数正确', async () => {
     const wrapper = mountSidebar()
     const vm = wrapper.vm as any
+    vm.handleViewModeChange('type')
+    await wrapper.vm.$nextTick()
     const labels = vm.treeData.map((n: any) => n.label)
     expect(labels).toContain('服务 (1)')
     expect(labels).toContain('概念 (1)')
     expect(labels).toContain('主机 (1)')
   })
 
-  it('展示总页数与各类型计数', () => {
+  it('展示总页数与各类型计数', async () => {
     const wrapper = mountSidebar()
+    const vm = wrapper.vm as any
+    vm.handleViewModeChange('type')
+    await wrapper.vm.$nextTick()
     expect(wrapper.text()).toContain('3 页')
     expect(wrapper.text()).toContain('概念 1')
     expect(wrapper.text()).toContain('服务 1')
@@ -52,9 +58,11 @@ describe('components/wiki/WikiSidebar.vue — 侧栏页面树', () => {
     expect(wrapper.text()).not.toContain('实体 0')
   })
 
-  it('初始展开全部 type 组', () => {
+  it('初始展开全部 type 组', async () => {
     const wrapper = mountSidebar()
     const vm = wrapper.vm as any
+    vm.handleViewModeChange('type')
+    await wrapper.vm.$nextTick()
     expect(vm.allExpanded).toBe(true)
     expect(vm.expandedKeys).toEqual([
       'type-entity',
@@ -78,22 +86,15 @@ describe('components/wiki/WikiSidebar.vue — 侧栏页面树', () => {
     expect(vm.allExpanded).toBe(true)
   })
 
-  it('日期排序下按搜索过滤出叶子节点', async () => {
-    const wrapper = mountSidebar({ treeSearchText: 'nginx' })
-    const vm = wrapper.vm as any
-    vm.sortBy = 'date' // 切到扁平列表模式
-    await wrapper.vm.$nextTick()
-    expect(vm.treeData).toHaveLength(1)
-    expect(vm.treeData[0].label).toBe('Nginx')
-  })
-
   it('type 分组下搜索仅保留匹配组的子节点', async () => {
     const wrapper = mountSidebar({ treeSearchText: 'nginx' })
     const vm = wrapper.vm as any
-    vm.sortBy = 'type'
+    vm.handleViewModeChange('type')
     await wrapper.vm.$nextTick()
+    // 搜索 nginx：仅服务组（title/slug/tags 匹配）保留，其余组被过滤
+    const labels = vm.treeData.map((n: any) => n.label)
+    expect(labels).toContain('服务 (1)')
     expect(vm.treeData).toHaveLength(1)
-    expect(vm.treeData[0].label).toBe('服务 (1)')
     expect(vm.treeData[0].children![0].label).toBe('Nginx')
   })
 

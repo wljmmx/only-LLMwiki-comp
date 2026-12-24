@@ -15,8 +15,8 @@ import { downloadBlob, exportFormatOptions, exportDocument } from './export'
 
 describe('api/export.ts', () => {
   describe('exportFormatOptions', () => {
-    it('包含 4 种导出格式', () => {
-      expect(exportFormatOptions).toHaveLength(4)
+    it('包含 5 种导出格式', () => {
+      expect(exportFormatOptions).toHaveLength(5)
     })
 
     it('每种格式均包含 label/value/mime/ext/desc 字段', () => {
@@ -29,12 +29,13 @@ describe('api/export.ts', () => {
       }
     })
 
-    it('value 依次覆盖 markdown/html/text/pdf', () => {
+    it('value 依次覆盖 markdown/html/text/pdf/docx', () => {
       expect(exportFormatOptions.map((o) => o.value)).toEqual([
         'markdown',
         'html',
         'text',
         'pdf',
+        'docx',
       ])
     })
 

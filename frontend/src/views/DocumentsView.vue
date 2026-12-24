@@ -390,7 +390,7 @@ async function handleBatchCompile() {
   batchLoading.value = true
   try {
     // 提交批量任务（服务端 semaphore 限流并发，避免压垮 Ollama）
-    const { job_id } = await submitBatchCompile(ids)
+    const { job_id } = await submitBatchCompile(ids, true)
     message.info(`批量编译已提交（${ids.length} 个文档），正在处理...`)
     // 轮询进度（2s 间隔，最长 30 分钟）
     const maxPoll = 900

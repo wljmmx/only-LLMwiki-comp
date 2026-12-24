@@ -22,9 +22,11 @@ vi.mock('@/api/documents', () => ({
   getDocumentContent: vi.fn(),
   getPipelineStatus: vi.fn(),
   compileToWiki: vi.fn(),
+  submitBatchCompile: vi.fn(),
+  getBatchCompileStatus: vi.fn(),
 }))
 
-import { listDocuments, searchDocuments, deleteDocument, getDocumentContent, compileToWiki } from '@/api/documents'
+import { listDocuments, searchDocuments, deleteDocument, getDocumentContent, submitBatchCompile, getBatchCompileStatus } from '@/api/documents'
 import DocumentsView from '@/views/DocumentsView.vue'
 import '@/test/setup'
 
@@ -186,19 +188,31 @@ describe('DocumentsView.vue', () => {
     expect(vm.checkedRowKeys).toEqual([])
   })
 
-  it('P1-14: handleBatchCompile 批量调用 compileToWiki 并清空选中', async () => {
+  it('P1-14: handleBatchCompile 提交批量任务并轮询进度', async () => {
     ;(listDocuments as any).mockResolvedValue({ data: { items: [], total: 0 } })
-    ;(compileToWiki as any).mockResolvedValue({ pages_created: 1 })
+    ;(submitBatchCompile as any).mockResolvedValue({ job_id: 'batch-1', total: 2, status: 'queued' })
+    ;(getBatchCompileStatus as any)
+      .mockResolvedValueOnce({ job_id: 'batch-1', status: 'running', total: 2, completed: 0, results: [] })
+      .mockResolvedValueOnce({ job_id: 'batch-1', status: 'running', total: 2, completed: 1, results: [] })
+      .mockResolvedValueOnce({
+        job_id: 'batch-1',
+        status: 'done',
+        total: 2,
+        completed: 2,
+        results: [
+          { doc_id: 'd1', ok: true, pages_created: 1, pages_updated: 0, error: '' },
+          { doc_id: 'd2', ok: true, pages_created: 1, pages_updated: 0, error: '' },
+        ],
+      })
     const wrapper = mountView()
     await flushPromises()
     const vm = wrapper.vm as any
     vm.checkedRowKeys = ['d1', 'd2']
     ;(listDocuments as any).mockClear()
     await vm.handleBatchCompile()
-    expect(compileToWiki).toHaveBeenCalledTimes(2)
-    expect(compileToWiki).toHaveBeenCalledWith('d1')
-    expect(compileToWiki).toHaveBeenCalledWith('d2')
-    expect(mockMessage.success).toHaveBeenCalledWith('成功编译 2 个文档')
+    expect(submitBatchCompile).toHaveBeenCalledWith(['d1', 'd2'], true)
+    expect(getBatchCompileStatus).toHaveBeenCalled()
+    expect(mockMessage.success).toHaveBeenCalledWith('批量编译完成：成功 2 / 2')
     expect(vm.checkedRowKeys).toEqual([])
     expect(listDocuments).toHaveBeenCalled()
   })
