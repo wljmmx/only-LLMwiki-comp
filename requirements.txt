@@ -263,7 +263,7 @@ pdfminer-six==20260107
     # via pdfplumber
 pdfplumber==0.11.11
     # via -r requirements.in
-pillow==12.3.0
+# pillow (auto-resolved by pdfplumber)
     # via pdfplumber
 pluggy==1.6.0
     # via pytest

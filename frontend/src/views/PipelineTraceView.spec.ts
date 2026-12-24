@@ -609,7 +609,8 @@ describe('PipelineTraceView.vue', () => {
     vm.docId = 'test123'
     // 模拟回车键：直接调用 fetchTrace（实际由 @keyup.enter 触发）
     await vm.fetchTrace()
-    expect(mockGetCompileTrace).toHaveBeenCalledWith('test123', true)
+    // P0-fix: 查看追踪不触发重编译（force=false）
+    expect(mockGetCompileTrace).toHaveBeenCalledWith('test123', false)
     expect(mockGetCompileTrace).toHaveBeenCalledTimes(1)
   })
 
@@ -630,7 +631,8 @@ describe('PipelineTraceView.vue', () => {
     const vm = wrapper.vm as any
     await flushPromises()
     expect(vm.docId).toBe('auto123')
-    expect(mockGetCompileTrace).toHaveBeenCalledWith('auto123', true)
+    // P0-fix: 查看追踪不触发重编译（force=false）
+    expect(mockGetCompileTrace).toHaveBeenCalledWith('auto123', false)
   })
 
   it('onMounted 时若 URL 无 doc_id 则不自动查询', async () => {
