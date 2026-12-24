@@ -26,6 +26,13 @@ vi.mock('@/api/documents', () => ({
   getBatchCompileStatus: vi.fn(),
 }))
 
+// handleView 加载编译追踪（@/api/wiki），mock 避免真实网络请求
+vi.mock('@/api/wiki', () => ({
+  getCompileTrace: vi.fn().mockResolvedValue({ available: false }),
+  recompileSection: vi.fn(),
+  updateWikiPage: vi.fn(),
+}))
+
 import { listDocuments, searchDocuments, deleteDocument, getDocumentContent, submitBatchCompile, getBatchCompileStatus } from '@/api/documents'
 import DocumentsView from '@/views/DocumentsView.vue'
 import '@/test/setup'

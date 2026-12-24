@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import traceback
 from contextlib import asynccontextmanager
@@ -28,6 +27,7 @@ from app.routers.aiops_router import router as aiops_router
 from app.routers.anomaly_router import router as anomaly_router
 from app.routers.auth_router import router as auth_router
 from app.routers.backup_router import router as backup_router
+from app.routers.batch_router import router as batch_router
 from app.routers.changes_router import router as changes_router
 from app.routers.cost_router import router as cost_router
 from app.routers.documents_router import router as documents_router
@@ -37,7 +37,6 @@ from app.routers.extraction_router import router as extraction_router
 from app.routers.graph_router import router as graph_router
 from app.routers.ldap_router import router as ldap_router
 from app.routers.llm_wiki_router import router as llm_wiki_router
-from app.routers.batch_router import router as batch_router
 from app.routers.mcp_router import router as mcp_router
 from app.routers.oidc_router import router as oidc_router
 from app.routers.okf_router import router as okf_router

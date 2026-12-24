@@ -3725,8 +3725,8 @@ H{level}
         Read parse_result from document store (contains markdown with image paths),
         extract all image paths, check images already in page body, inject missing.
         """
-        import re
         import json as _json
+        import re
 
         doc_ids = []
         for s in page.sources:
