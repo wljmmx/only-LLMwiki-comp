@@ -1,28 +1,28 @@
-# OpsKG 运维知识图谱 - 全栈部署（单镜像含前后端）
+# OpsKG 运维知识图谱 - 全栈部署（单镜像含前后端�?
 #
 # 一键部署（推荐）：
 #   1. curl -sSL https://raw.githubusercontent.com/wljmmx/only-LLMwiki-comp/main/.env.example -o .env
-#   2. 编辑 .env（至少配置 OPENAI_COMPAT_API_KEY；也可留空，启动后由 UI Setup Wizard 引导）
+#   2. 编辑 .env（至少配�?OPENAI_COMPAT_API_KEY；也可留空，启动后由 UI Setup Wizard 引导�?
 #   3. docker compose up -d
-#   4. 访问 http://localhost:${OPSKG_PORT:-8080}（首次自动跳转 Setup Wizard）
+#   4. 访问 http://localhost:${OPSKG_PORT:-8080}（首次自动跳�?Setup Wizard�?
 #
 # 镜像说明:
-#   ghcr.io/wljmmx/only-llmwiki-comp:0.0.1 单镜像内含:
-#     - nginx（前端静态资源 + 反向代理 /api → uvicorn:8000）
-#     - uvicorn（后端 FastAPI）
-#     - supervisord（进程管理，自动重启）
-#   数据持久化: backend_data 卷挂载到 /app/data
+#   ghcr.io/wljmmx/only-llmwiki-comp:0.0.1 单镜像内�?
+#     - nginx（前端静态资�?+ 反向代理 /api �?uvicorn:8000�?
+#     - uvicorn（后�?FastAPI�?
+#     - supervisord（进程管理，自动重启�?
+#   数据持久�? backend_data 卷挂载到 /app/data
 #
-# 注：如需从源码构建（如修改代码后），将 image 改为 build: .
+# 注：如需从源码构建（如修改代码后），�?image 改为 build: .
 
 services:
-  # ========== Neo4j 图数据库（可选，缺失时图功能降级） ==========
+  # ========== Neo4j 图数据库（可选，缺失时图功能降级�?==========
   neo4j:
-    image: neo4j:5-community
+    image: neo4j:2026.11.0-community
     container_name: opskg-neo4j
     ports:
       - "7474:7474"   # HTTP（Neo4j Browser 控制台）
-      - "7687:7687"   # Bolt（Cypher 协议）
+      - "7687:7687"   # Bolt（Cypher 协议�?
     environment:
       - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-password}
       - NEO4J_server_memory_heap_initial__size=512m
@@ -40,16 +40,16 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  # ========== OpsKG 单镜像（前端 + 后端 + nginx） ==========
+  # ========== OpsKG 单镜像（前端 + 后端 + nginx�?==========
   opskg:
-    # 从源码构建（确保包含最新修复，如 nginx 非 root 启动修复）
-    # 如需使用 ghcr.io 预构建镜像，注释 build 行，取消注释 image 行
-    # 注：v0.0.1 预构建镜像不含 nginx 非 root 修复，建议从源码构建或使用 latest 标签
+    # 从源码构建（确保包含最新修复，�?nginx �?root 启动修复�?
+    # 如需使用 ghcr.io 预构建镜像，注释 build 行，取消注释 image �?
+    # 注：v0.0.1 预构建镜像不�?nginx �?root 修复，建议从源码构建或使�?latest 标签
     build: .
     # image: ghcr.io/wljmmx/only-llmwiki-comp:${OPSKG_VERSION:-0.0.1}
     container_name: opskg
     ports:
-      - "${OPSKG_PORT:-8080}:8080"   # nginx（非特权端口，前端 + /api 反代）
+      - "${OPSKG_PORT:-8080}:8080"   # nginx（非特权端口，前�?+ /api 反代�?
     environment:
       - ENV=${ENV:-production}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -63,13 +63,13 @@ services:
       - OPENAI_COMPAT_API_KEY=${OPENAI_COMPAT_API_KEY:-}
       - OPENAI_COMPAT_MODEL=${OPENAI_COMPAT_MODEL:-deepseek-chat}
       # Ollama（LLM_BACKEND=ollama 时使用）
-      # 容器内访问宿主 Ollama 必须用 host.docker.internal（非 localhost）
-      # WSL2/Win: Ollama 需设置 OLLAMA_HOST=0.0.0.0:11434 监听所有接口
+      # 容器内访问宿�?Ollama 必须�?host.docker.internal（非 localhost�?
+      # WSL2/Win: Ollama 需设置 OLLAMA_HOST=0.0.0.0:11434 监听所有接�?
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
-      # 模型驻留内存时间（-1=永久驻留，避免反复加载导致超时）
+      # 模型驻留内存时间�?1=永久驻留，避免反复加载导致超时）
       - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:--1}
-      # 思考模式（false=关闭，避免 Qwen3 思考耗尽 token 导致空回复）
+      # 思考模式（false=关闭，避�?Qwen3 思考耗尽 token 导致空回复）
       - OLLAMA_THINK=${OLLAMA_THINK:-false}
       # vLLM（LLM_BACKEND=vllm 时使用）
       - VLLM_BASE_URL=${VLLM_BASE_URL:-http://host.docker.internal:8000}
@@ -83,13 +83,13 @@ services:
       # 抽取门控
       - CONFIDENCE_AUTO=${CONFIDENCE_AUTO:-0.85}
       - CONFIDENCE_REVIEW=${CONFIDENCE_REVIEW:-0.60}
-      # 认证（留空关闭=dev 模式；生产请设置 OPSKG_API_TOKEN 或用 bootstrap admin）
+      # 认证（留空关�?dev 模式；生产请设置 OPSKG_API_TOKEN 或用 bootstrap admin�?
       - OPSKG_API_TOKEN=${OPSKG_API_TOKEN:-}
-      # Alertmanager webhook 入站 token（P2-2.5，留空回退到 OPSKG_API_TOKEN）
+      # Alertmanager webhook 入站 token（P2-2.5，留空回退�?OPSKG_API_TOKEN�?
       - OPSKG_ALERTMANAGER_INGEST_TOKEN=${OPSKG_ALERTMANAGER_INGEST_TOKEN:-}
       - OPSKG_BOOTSTRAP_ADMIN_USER=${OPSKG_BOOTSTRAP_ADMIN_USER:-admin}
       - OPSKG_BOOTSTRAP_ADMIN_PASSWORD=${OPSKG_BOOTSTRAP_ADMIN_PASSWORD:-admin}
-      # 可观测性
+      # 可观测�?
       - OPSKG_TRACING_ENABLED=${OPSKG_TRACING_ENABLED:-0}
       - OPSKG_OTLP_ENDPOINT=${OPSKG_OTLP_ENDPOINT:-}
       # HA
@@ -98,7 +98,7 @@ services:
     volumes:
       - backend_data:/app/data
     # 允许容器通过 host.docker.internal 访问宿主服务（Ollama/vLLM 等）
-    # Docker Desktop 默认支持；Linux Docker Engine 需此声明（host-gateway 是 20.10+ 特殊关键字）
+    # Docker Desktop 默认支持；Linux Docker Engine 需此声明（host-gateway �?20.10+ 特殊关键字）
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
