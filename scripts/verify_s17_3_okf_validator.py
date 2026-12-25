@@ -222,6 +222,11 @@ def main() -> int:
         author="test",
         change_summary="seed bad",
     )
+    # CI 隔离：清空 wiki_index 页面列表缓存（TTL 30s），
+    # 避免 validate_wiki 内部 list_wiki_pages 返回旧列表看不到 seed 页面
+    import app.knowledge.wiki_index as _wi_mod
+
+    _wi_mod._pages_cache.clear()
 
     result = validate_wiki()
     check(
@@ -337,6 +342,8 @@ def main() -> int:
     # ── 17. wiki_lint.lint_all 集成 ──
     print("\n[17] wiki_lint.lint_all 集成 TYPE_OKF_VIOLATION")
     # 清空 wiki 重新灌入已知数据
+    import app.knowledge.wiki_index as _wi_mod
+
     vc.delete_all("wiki:good-page")
     vc.delete_all("wiki:bad-page")
     vc.save_version(
@@ -346,6 +353,7 @@ def main() -> int:
         author="test",
         change_summary="seed",
     )
+    _wi_mod._pages_cache.clear()
     report = lint_all(include_stale=False)
     okf_issues = [i for i in report.issues if i.type == TYPE_OKF_VIOLATION]
     check(
