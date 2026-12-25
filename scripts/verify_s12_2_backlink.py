@@ -89,6 +89,11 @@ def _seed_page(slug: str, title: str, body: str, vc=None) -> dict:
         change_summary="seed",
     )
     update_backlinks(slug, content)
+    # CI 隔离：清空 wiki_index 页面列表缓存（TTL 30s），
+    # 避免 list_wiki_pages 返回旧列表看不到 seed 的页面
+    import app.knowledge.wiki_index as _wi_mod
+
+    _wi_mod._pages_cache.clear()
     return result
 
 
