@@ -63,6 +63,9 @@ export interface WikiQueryResult {
   recalled_pages: { slug: string; title: string; type: string; score: number }[]
   insufficient_knowledge: boolean
   error: string | null
+  /** 答案过长时后端生成的完整文档下载链接（query/stream done 事件） */
+  file_url?: string
+  file_note?: string
 }
 
 export function queryWiki(
@@ -91,7 +94,7 @@ export interface WikiQueryStreamCallbacks {
   /** delta 事件：增量回答文本 */
   onDelta: (text: string) => void
   /** done 事件：流式结束（含可选 writebacks） */
-  onDone: (data: { writebacks: unknown[] }) => void
+  onDone: (data: { writebacks: unknown[]; file_url?: string; file_note?: string }) => void
   /** error 事件：流式出错 */
   onError?: (message: string) => void
 }
