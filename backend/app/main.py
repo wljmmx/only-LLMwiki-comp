@@ -281,29 +281,17 @@ except Exception as _e:  # noqa: BLE001
 
 @app.get("/health")
 async def health() -> dict[str, object]:
-    """Liveness 探针：进程存活即 ok（秒级返回，不查 DB）。
+    """Liveness 探针：返回实例元数据与依赖状态。
 
-    - 连接池隔离：liveness 只确认进程存活，避免编译期间 SQLite 写锁
-      阻塞 DB 读检查导致探针超时（K8s liveness 语义：进程活着即可）。
-    - DB/依赖检查在 /ready（readiness）中执行。
+    - 连接池隔离：同步 collect_health（6 个 SQLite DB 读检查）offload 到线程，
+      避免编译期间写锁阻塞事件循环导致探针超时。
+    - status ∈ ok | degraded | down；任一依赖不可达 → degraded。
     """
-    from datetime import datetime, timezone
+    import asyncio
 
-    from app.ha import _STARTUP_TIME, get_instance_id
+    from app.ha import collect_health
 
-    try:
-        started = datetime.fromisoformat(_STARTUP_TIME)
-        uptime = round((datetime.now(timezone.utc) - started).total_seconds(), 2)
-    except Exception:  # noqa: BLE001
-        uptime = 0.0
-
-    return {
-        "status": "ok",
-        "instance_id": get_instance_id(),
-        "deployment_mode": "standalone",
-        "uptime_seconds": uptime,
-        "started_at": _STARTUP_TIME,
-    }
+    return await asyncio.to_thread(collect_health)
 
 
 @app.get("/ready")
