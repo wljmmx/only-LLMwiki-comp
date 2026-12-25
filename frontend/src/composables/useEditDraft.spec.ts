@@ -245,22 +245,30 @@ describe('composables/useEditDraft.ts — S16-5 编辑草稿持久化', () => {
 
   describe('localStorage 异常静默处理', () => {
     it('saveDraft：localStorage.setItem 抛错时不抛出（仅 console.warn）', () => {
-      const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-        throw new Error('QuotaExceededError')
-      })
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      vi.stubGlobal('localStorage', {
+        setItem: () => {
+          throw new Error('QuotaExceededError')
+        },
+        getItem: () => null,
+        removeItem: () => {},
+      })
       expect(() => saveDraft('nginx-502', '# X', 1)).not.toThrow()
       expect(warnSpy).toHaveBeenCalled()
-      spy.mockRestore()
+      vi.unstubAllGlobals()
       warnSpy.mockRestore()
     })
 
     it('loadDraft：localStorage.getItem 抛错时返回 null', () => {
-      const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-        throw new Error('SecurityError')
+      vi.stubGlobal('localStorage', {
+        setItem: () => {},
+        getItem: () => {
+          throw new Error('SecurityError')
+        },
+        removeItem: () => {},
       })
       expect(loadDraft('nginx-502')).toBeNull()
-      spy.mockRestore()
+      vi.unstubAllGlobals()
     })
 
     it('hasDraft：localStorage.getItem 抛错时返回 false', () => {

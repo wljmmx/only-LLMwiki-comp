@@ -41,6 +41,12 @@ def isolated_lint_db(tmp_path, monkeypatch):
     monkeypatch.setattr(vc_mod, "DB_PATH", tmp_path / "versions.db")
     monkeypatch.setattr(wl_mod, "DB_PATH", tmp_path / "events.db")
     monkeypatch.setattr(vc_mod, "_vc", None)
+    # CI 隔离：清空 wiki_index 页面列表缓存（按 limit 键控，进程内先前测试
+    # 可能缓存了真实 DB 的页面列表，导致 lint_all 看不到 seed 的隔离页面）
+    import app.knowledge.wiki_index as wi_mod
+
+    monkeypatch.setattr(wi_mod, "_pages_cache", {})
+    monkeypatch.setattr(wl_mod, "_link_cache", {})
     yield tmp_path
 
 
