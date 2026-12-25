@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, AsyncIterator
 
 import httpx
-import json
 import structlog
 
 from app.core.llm.base import ChatMessage, LLMResponse
