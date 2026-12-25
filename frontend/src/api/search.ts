@@ -19,7 +19,8 @@ export function searchKnowledge(q: string, limit = 20) {
 }
 
 export function askSearch(question: string) {
-  return api.post<unknown, AskResponse>('/search/ask', { question })
+  // LLM 问答需 ~50-60s（本地 Ollama 推理），10 分钟超时兜底
+  return api.post<unknown, AskResponse>('/search/ask', { question }, { timeout: 600000 })
 }
 
 export function getSearchStats() {

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, AsyncIterator
 
 import httpx
+import json
 import structlog
 
 from app.core.llm.base import ChatMessage, LLMResponse
@@ -261,9 +262,8 @@ class OllamaClient:
             async for line in resp.aiter_lines():
                 if not line:
                     continue
-                import orjson
-
-                chunk = orjson.loads(line)
+                # 用标准库 json（orjson 非必需，避免环境缺包导致流式失败）
+                chunk = json.loads(line)
                 msg = chunk.get("message", {})
                 content = msg.get("content", "")
                 # 思考模式的 thinking 内容不输出到流（用户只需最终结果）

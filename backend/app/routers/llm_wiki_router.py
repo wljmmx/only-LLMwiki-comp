@@ -1339,9 +1339,6 @@ async def llm_wiki_query_stream(request: Request, payload: dict):
 
     qa = get_wiki_qa_engine()
 
-    # P2-2: 客户端断连时取消 LLM 生成
-    cancel_token = request.is_disconnected
-
     async def event_gen():
         try:
             async for evt in qa.stream_answer(
@@ -1349,7 +1346,6 @@ async def llm_wiki_query_stream(request: Request, payload: dict):
                 recall_limit=recall_limit,
                 expand_backlinks=expand_backlinks,
                 history=history,
-                cancel_token=cancel_token,
             ):
                 yield f"event: {evt['type']}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
         except Exception as e:  # noqa: BLE001
