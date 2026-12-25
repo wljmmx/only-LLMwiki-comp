@@ -214,6 +214,11 @@ async def main_async() -> int:
         author="test",
         change_summary="seed",
     )
+    # CI 隔离：清空 wiki_index 页面列表缓存（TTL 30s），
+    # 避免 recall_pages 内部 list_wiki_pages 返回旧列表看不到 seed 页面
+    import app.knowledge.wiki_index as _wi_mod
+
+    _wi_mod._pages_cache.clear()
 
     hits = await recall_pages("nginx", limit=10, min_score=0)
     hit_types = {h.type for h in hits}
