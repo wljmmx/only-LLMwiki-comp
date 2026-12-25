@@ -93,6 +93,9 @@ export interface AskResponse {
   cited_slugs: string[]
   sources: AskSource[]
   source_count: number
+  // 答案过长时后端生成的完整文档下载链接
+  file_url?: string
+  file_note?: string
 }
 
 export interface WikiPage {

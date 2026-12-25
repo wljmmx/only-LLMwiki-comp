@@ -160,10 +160,15 @@ function handleQuery() {
       onDelta: (text) => {
         streamingAnswer.value += text
       },
-      onDone: () => {
+      onDone: (data) => {
         // 流式结束：把累积文本写入 result.answer
         if (result.value) {
           result.value.answer = streamingAnswer.value
+          // 答案过长时后端生成完整文档下载链接
+          if (data?.file_url) {
+            result.value.file_url = data.file_url
+            result.value.file_note = data.file_note || '答案较长已生成完整文档，点击下载'
+          }
         }
         loading.value = false
         abortController = null
@@ -414,6 +419,27 @@ onUnmounted(() => {
             <!-- P0-4 + P1-4: v-html 经 renderWikiMarkdown → DOMPurify sanitize，安全渲染 Markdown -->
             <div class="markdown-rendered" v-html="renderedAnswer"></div>
           </n-card>
+
+          <!-- 答案过长：完整文档下载 -->
+          <n-alert
+            v-if="hasAnswer && result.file_url"
+            type="success"
+            :bordered="false"
+            class="file-download-alert"
+          >
+            <n-space align="center" justify="space-between">
+              <span>{{ result.file_note || '答案较长已生成完整文档，点击下载' }}</span>
+              <n-button
+                size="small"
+                type="primary"
+                tag="a"
+                :href="result.file_url"
+                :download="result.file_url?.split('/').pop()"
+              >
+                下载 Word 文档
+              </n-button>
+            </n-space>
+          </n-alert>
 
           <!-- 引用来源 -->
           <template v-if="hasAnswer && result.cited_slugs.length > 0">

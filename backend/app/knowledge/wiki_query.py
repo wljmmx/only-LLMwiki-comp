@@ -995,7 +995,31 @@ class WikiQAEngine:
             except Exception as e:
                 logger.warning("wiki_stream_writeback_failed", error=str(e))
 
-        yield {"type": "done", "writebacks": writebacks}
+        # 答案过长 → 生成 docx 文件，done 事件携带下载链接
+        file_url = None
+        if len(full_answer) > 3000:
+            try:
+                import uuid as _uuid
+                from pathlib import Path
+
+                _exports_dir = Path(__file__).parent.parent.parent / "data" / "exports"
+                _exports_dir.mkdir(parents=True, exist_ok=True)
+                _filename = f"qa-{_uuid.uuid4().hex[:12]}.docx"
+                _filepath = _exports_dir / _filename
+                from app.export import get_exporter
+
+                _exporter = get_exporter()
+                _docx_bytes = _exporter.export(question[:50], full_answer, "docx")[0]
+                _filepath.write_bytes(_docx_bytes)
+                file_url = f"/api/v1/qa/download/{_filename}"
+            except Exception as e:  # noqa: BLE001
+                logger.warning("qa_stream_file_export_failed", error=str(e))
+
+        yield {
+            "type": "done",
+            "writebacks": writebacks,
+            **({"file_url": file_url} if file_url else {}),
+        }
 
     async def _stream_llm(
         self,
@@ -1015,22 +1039,22 @@ class WikiQAEngine:
         """
         system = (
             "你是 OpsKG Wiki 管理员。基于已编译的 wiki 页面回答用户问题。"
-            "回答中引用相关页面时使用 [[slug]] 形式。"
             "只基于提供的 wiki 内容回答，不要编造未在 wiki 中出现的事实。"
             "如果 wiki 内容不足以完整回答，明确指出缺口。"
-            "回答要全面详尽，覆盖 wiki 页面的所有章节、表格和关键信息，不要只给简短摘要。"
+            "回答要全面详尽，覆盖 wiki 页面的所有章节，不要只给简短摘要。"
         )
         prompt = (
             f"# 用户问题\n{question}\n\n"
             f"# 相关 wiki 页面\n" + "\n\n".join(contexts) + "\n\n# 回答要求\n"
             "1. 直接回答问题，不要复述问题\n"
-            "2. 在引用具体页面信息时，用 [[slug]] 标注来源\n"
-            "3. 如有排查步骤，分点列出\n"
-            "4. 若 wiki 内容不足，明确说明\n"
-            "5. 全面覆盖每个 wiki 页面的所有章节（包括概述、内容、原理、应用场景、来源等），"
-            "将表格内容以 Markdown 表格形式保留在回答中\n"
-            "6. 对 wiki 页面中的图片，用文字描述图片展示的关键内容（如截图中的界面字段、操作步骤）\n"
-            "7. 不要遗漏任何章节的详细说明，回答长度应与 wiki 内容的详细程度匹配"
+            "2. 全面覆盖每个 wiki 页面的所有章节（概述、内容、原理、应用场景、来源等），"
+            "不遗漏任何章节的详细说明，回答长度与 wiki 内容详细程度匹配\n"
+            "3. **图片原样保留**：wiki 页面中的图片引用（![...](media/...)）"
+            "必须原样复制到回答中，不要用文字描述替代\n"
+            "4. **表格原样保留**：wiki 页面中的 Markdown 表格（| ... | ... |）"
+            "必须原样复制到回答中，保留完整的表头和分隔行\n"
+            "5. **引用与冲突放最后**：正文先完整输出内容，"
+            "回答末尾统一附上引用来源（[[slug]]）列表和文档间冲突/差异说明\n"
         )
         messages = _build_llm_messages(system, prompt, history)
         try:
@@ -1460,22 +1484,22 @@ class WikiQAEngine:
         """
         system = (
             "你是 OpsKG Wiki 管理员。基于已编译的 wiki 页面回答用户问题。"
-            "回答中引用相关页面时使用 [[slug]] 形式。"
             "只基于提供的 wiki 内容回答，不要编造未在 wiki 中出现的事实。"
             "如果 wiki 内容不足以完整回答，明确指出缺口。"
-            "回答要全面详尽，覆盖 wiki 页面的所有章节、表格和关键信息，不要只给简短摘要。"
+            "回答要全面详尽，覆盖 wiki 页面的所有章节，不要只给简短摘要。"
         )
         prompt = (
             f"# 用户问题\n{question}\n\n"
             f"# 相关 wiki 页面\n" + "\n\n".join(contexts) + "\n\n# 回答要求\n"
             "1. 直接回答问题，不要复述问题\n"
-            "2. 在引用具体页面信息时，用 [[slug]] 标注来源\n"
-            "3. 如有排查步骤，分点列出\n"
-            "4. 若 wiki 内容不足，明确说明\n"
-            "5. 全面覆盖每个 wiki 页面的所有章节（包括概述、内容、原理、应用场景、来源等），"
-            "将表格内容以 Markdown 表格形式保留在回答中\n"
-            "6. 对 wiki 页面中的图片，用文字描述图片展示的关键内容（如截图中的界面字段、操作步骤）\n"
-            "7. 不要遗漏任何章节的详细说明，回答长度应与 wiki 内容的详细程度匹配"
+            "2. 全面覆盖每个 wiki 页面的所有章节（概述、内容、原理、应用场景、来源等），"
+            "不遗漏任何章节的详细说明，回答长度与 wiki 内容详细程度匹配\n"
+            "3. **图片原样保留**：wiki 页面中的图片引用（![...](media/...)）"
+            "必须原样复制到回答中，不要用文字描述替代\n"
+            "4. **表格原样保留**：wiki 页面中的 Markdown 表格（| ... | ... |）"
+            "必须原样复制到回答中，保留完整的表头和分隔行\n"
+            "5. **引用与冲突放最后**：正文先完整输出内容，"
+            "回答末尾统一附上引用来源（[[slug]]）列表和文档间冲突/差异说明\n"
         )
         try:
             messages = _build_llm_messages(system, prompt, history)

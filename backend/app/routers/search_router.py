@@ -199,13 +199,59 @@ async def search_ask(payload: dict) -> dict:
         for p in result.recalled_pages
     ]
 
-    return {
+    answer = result.answer or ""
+    response = {
         "question": question,
-        "answer": result.answer,
+        "answer": answer,
         "cited_slugs": result.cited_slugs,
         "sources": sources,
         "source_count": len(sources),
     }
+
+    # 答案过长（token 截断风险）→ 生成 docx 文件供下载
+    if len(answer) > 3000:
+        try:
+            import uuid as _uuid
+            from pathlib import Path
+
+            from app.export import get_exporter
+
+            _exports_dir = Path(__file__).parent.parent.parent / "data" / "exports"
+            _exports_dir.mkdir(parents=True, exist_ok=True)
+            _filename = f"qa-{_uuid.uuid4().hex[:12]}.docx"
+            _filepath = _exports_dir / _filename
+            _exporter = get_exporter()
+            _docx_bytes = _exporter.export(
+                question[:50], answer, "docx"
+            )[0]
+            _filepath.write_bytes(_docx_bytes)
+            response["file_url"] = f"/api/v1/qa/download/{_filename}"
+            response["file_note"] = "答案较长已生成完整 Word 文档，点击下载"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("qa_file_export_failed", error=str(e))
+
+    return response
+
+
+@router.get("/qa/download/{filename}", dependencies=[Depends(verify_token)])
+async def qa_download_file(filename: str):
+    """下载问答生成的完整文档（docx）"""
+    from pathlib import Path
+
+    from fastapi.responses import FileResponse
+
+    _exports_dir = Path(__file__).parent.parent.parent / "data" / "exports"
+    _filepath = _exports_dir / filename
+    # 防路径穿越：只允许纯文件名
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(400, "非法文件名")
+    if not _filepath.exists():
+        raise HTTPException(404, "文件不存在或已过期")
+    return FileResponse(
+        _filepath,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=filename,
+    )
 
 
 @router.post("/search/reindex/{doc_id}", dependencies=[Depends(require_role("admin"))])
