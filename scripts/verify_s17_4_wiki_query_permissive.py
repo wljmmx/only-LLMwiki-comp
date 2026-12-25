@@ -98,8 +98,8 @@ async def main_async() -> int:
         )
     ]
     engine._try_degraded_recall = AsyncMock(return_value=degraded_hits)
-    # mock LLM 回答
-    engine._llm_answer = AsyncMock(return_value="基于 raw 文档的回答。")
+    # mock 分段长答案生成（answer() 现调用 _answer_long）
+    engine._answer_long = AsyncMock(return_value="基于 raw 文档的回答。")
 
     result = await engine.answer("测试问题", writeback=False)
     check(
@@ -121,8 +121,8 @@ async def main_async() -> int:
 
     # ── 3. 降级 hit 上下文加载（用 snippet）──
     print("\n[3] 降级 hit 上下文加载")
-    # 验证 _llm_answer 被调用时 contexts 含 snippet
-    call_args = engine._llm_answer.call_args
+    # 验证 _answer_long 被调用时 contexts 含 snippet
+    call_args = engine._answer_long.call_args
     if call_args:
         contexts = call_args[0][1] if call_args[0] else call_args[1].get("contexts", [])
         check(
