@@ -51,6 +51,55 @@ _wiki_emb_cache: dict[str, tuple[int, list[float]]] = {}
 _query_cache: dict[str, tuple[float, object]] = {}
 _QUERY_CACHE_TTL = 300  # 5 分钟
 
+# ── 分段生成长答案：每次 LLM 调用 ≤ max_tokens（4K），多段拼接成完整答案 ──
+_MAX_LONG_ANSWER_SEGMENTS = 64       # 最多段数（64 段 × ~4K tokens ≈ 超长答案）
+_MAX_LONG_ANSWER_CHARS = 1_000_000   # 拼接后总长度上限（字符）
+_LONG_ANSWER_END_MARK = "[END]"       # 模型输出完整后的结束标记
+_LONG_ANSWER_MIN_SEGMENT = 150        # 末段短于此值视为自然结束
+_LONG_ANSWER_PROMPT_TAIL = 15000      # 续写时附已输出内容的最大长度（字符）
+
+
+def _build_long_answer_prompt(
+    question: str,
+    contexts: list[str],
+    *,
+    first: bool,
+    previous: str = "",
+) -> tuple[str, str]:
+    """构造分段长答案 prompt（first=True 首轮；否则续写轮）"""
+    system = (
+        "你是 OpsKG Wiki 管理员。基于已编译的 wiki 页面回答用户问题。"
+        "只基于提供的 wiki 内容回答，不要编造未在 wiki 中出现的事实。"
+        "如果 wiki 内容不足以完整回答，明确指出缺口。"
+        "回答要全面详尽，覆盖 wiki 页面的所有章节，不要只给简短摘要。"
+    )
+    requirements = (
+        "1. 直接回答问题，不要复述问题\n"
+        "2. 全面覆盖每个 wiki 页面的所有章节（概述、内容、原理、应用场景、来源等），"
+        "不遗漏任何章节的详细说明\n"
+        "3. **图片原样保留**：wiki 页面中的图片引用（![...](media/...)）"
+        "必须原样复制到回答中\n"
+        "4. **表格原样保留**：Markdown 表格（| ... | ... |）原样复制，保留表头和分隔行\n"
+        "5. **引用与冲突放最后**：正文先完整输出内容，"
+        "末尾统一附引用来源（[[slug]]）列表和文档间冲突说明\n"
+        "6. 全部回答完成后，最后单独一行输出 [END] 标记\n"
+    )
+    if first:
+        body = (
+            f"# 用户问题\n{question}\n\n"
+            f"# 相关 wiki 页面\n" + "\n\n".join(contexts) + f"\n\n# 回答要求\n{requirements}"
+        )
+    else:
+        # 续写：附已输出内容（超长只附尾部，避免 prompt 爆炸）
+        prev = previous if len(previous) <= _LONG_ANSWER_PROMPT_TAIL else previous[-_LONG_ANSWER_PROMPT_TAIL:]
+        body = (
+            f"# 用户问题\n{question}\n\n"
+            f"# 已输出的前段内容（请继续输出剩余部分，**不要重复**已输出内容）\n"
+            f"{prev}\n\n"
+            f"# 续写要求\n{requirements}"
+        )
+    return system, body
+
 
 @dataclass
 class WikiPageHit:
@@ -769,8 +818,8 @@ class WikiQAEngine:
         if early is not None:
             return early
 
-        # 4. LLM 回答
-        answer = await self._llm_answer(question, contexts, history=clean_history)
+        # 4. LLM 回答（分段生成：每次 ≤ max_tokens，多段拼接成完整长答案）
+        answer = await self._answer_long(question, contexts, history=clean_history)
         if not answer:
             answer = "已召回以下 wiki 页面，但 LLM 暂时无法生成回答：\n" + "\n".join(
                 f"- [[{h.slug}]] {h.title}" for h in recalled
@@ -969,13 +1018,14 @@ class WikiQAEngine:
 
         # 流式生成回答：迭代 LLM stream，逐 chunk yield delta 并收集全文
         collected: list[str] = []
-        async for chunk in self._stream_llm(
+        async for chunk in self._stream_long(
             question, contexts, history=clean_history, cancel_token=cancel_token
         ):
             collected.append(chunk)
             yield {"type": "delta", "text": chunk}
 
-        full_answer = "".join(collected)
+        # 分段生成：各段之间用空行拼接（与 _answer_long 一致）
+        full_answer = "\n\n".join(collected)
         if not full_answer:
             full_answer = "已召回以下 wiki 页面，但 LLM 暂时无法生成回答：\n" + "\n".join(
                 f"- [[{h.slug}]] {h.title}" for h in recalled
@@ -1469,6 +1519,102 @@ class WikiQAEngine:
             "status": "skipped" if skipped else "written",
             "review_status": "review_needed",
         }
+
+    # ────────── 分段生成长答案（每次 ≤ max_tokens，多段拼接） ──────────
+
+    async def _answer_long(
+        self,
+        question: str,
+        contexts: list[str],
+        *,
+        history: list[dict] | None = None,
+    ) -> str:
+        """分段生成长答案：每次 LLM 调用 ≤ max_tokens，多段拼接成完整答案。
+
+        流程：
+        1. 首轮：完整 prompt，输出第一段（≤ max_tokens）
+        2. 若输出被截断（未出现 [END]）→ 续写轮：附已输出尾部 + "继续输出"
+        3. 重复直到输出 [END] 或达到段数上限
+        4. 拼接全部段落，去掉 [END] 标记
+        """
+        max_tokens = self.settings.llm_max_tokens
+        full_parts: list[str] = []
+        previous = ""
+        for seg in range(1, _MAX_LONG_ANSWER_SEGMENTS + 1):
+            system, body = _build_long_answer_prompt(
+                question, contexts, first=(seg == 1), previous=previous
+            )
+            messages = _build_llm_messages(system, body, history if seg == 1 else None)
+            try:
+                resp = await self.llm.chat(
+                    messages=messages,
+                    temperature=0.2,
+                    max_tokens=max_tokens,
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("long_answer_segment_failed", segment=seg, error=str(e))
+                break
+            text = (resp.text or "").strip()
+            if not text:
+                logger.warning("long_answer_empty_segment", segment=seg)
+                break
+            full_parts.append(text)
+            previous = text if seg == 1 else previous + "\n\n" + text
+            # 末段短于阈值 → 自然结束
+            if len(text) < _LONG_ANSWER_MIN_SEGMENT:
+                break
+            # 出现结束标记 → 完成
+            if _LONG_ANSWER_END_MARK in text:
+                break
+        answer = "\n\n".join(full_parts)
+        # 去掉结束标记（可能在段尾或单独一行）
+        answer = answer.replace(_LONG_ANSWER_END_MARK, "").strip()
+        if len(answer) > _MAX_LONG_ANSWER_CHARS:
+            answer = answer[:_MAX_LONG_ANSWER_CHARS]
+            logger.info("long_answer_truncated", chars=len(answer))
+        return answer
+
+    async def _stream_long(
+        self,
+        question: str,
+        contexts: list[str],
+        *,
+        history: list[dict] | None = None,
+        cancel_token: Any = None,
+    ):
+        """流式分段生成：逐段收集，每段内部 delta 流式推送，段间拼接。"""
+        max_tokens = self.settings.llm_max_tokens
+        full_parts: list[str] = []
+        previous = ""
+        for seg in range(1, _MAX_LONG_ANSWER_SEGMENTS + 1):
+            system, body = _build_long_answer_prompt(
+                question, contexts, first=(seg == 1), previous=previous
+            )
+            messages = _build_llm_messages(system, body, history if seg == 1 else None)
+            seg_parts: list[str] = []
+            try:
+                async for chunk in self.llm.stream(
+                    messages=messages,
+                    temperature=0.2,
+                    max_tokens=max_tokens,
+                    cancel_token=cancel_token,
+                ):
+                    if chunk:
+                        seg_parts.append(chunk)
+                        yield chunk
+            except Exception as e:  # noqa: BLE001
+                logger.warning("long_stream_segment_failed", segment=seg, error=str(e))
+                break
+            text = "".join(seg_parts).strip()
+            if not text:
+                break
+            full_parts.append(text)
+            previous = text if seg == 1 else previous + "\n\n" + text
+            if len(text) < _LONG_ANSWER_MIN_SEGMENT:
+                break
+            if _LONG_ANSWER_END_MARK in text:
+                break
+        # 最终完整答案不重复 yield（由调用方收集拼接）
 
     async def _llm_answer(
         self,
